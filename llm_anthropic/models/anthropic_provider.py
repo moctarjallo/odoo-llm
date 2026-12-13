@@ -1,4 +1,5 @@
 import json
+import re
 import logging
 import time
 
@@ -15,6 +16,18 @@ _RETRY_ERROR_TYPES = {"overloaded_error"}
 _MAX_RETRIES = 4
 _RETRY_BASE_DELAY = 2.0              # seconds — doubles each attempt: 2, 4, 8, 16
 
+
+
+def _adaptive_thinking(name):
+    """Whether the model thinks adaptively: Opus and Sonnet from 4.6, Haiku from 5.5, Fable and
+    later. Those reject a fixed budget; the older ones know nothing else."""
+    if name.startswith("claude-3"):
+        return False
+    match = re.match(r"claude-(opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$", name)
+    if not match:
+        return True
+    version = (int(match.group(2)), int(match.group(3) or 0))
+    return version >= ((5, 5) if match.group(1) == "haiku" else (4, 6))
 
 class LLMProvider(models.Model):
     _inherit = "llm.provider"
@@ -115,10 +128,13 @@ class LLMProvider(models.Model):
                 params["tools"] = formatted_tools
 
         if kwargs.get("extended_thinking"):
-            params["thinking"] = {
-                "type": "enabled",
-                "budget_tokens": kwargs.get("thinking_budget", 10000),
-            }
+            if _adaptive_thinking(model.name):
+                params["thinking"] = {"type": "adaptive"}
+            else:
+                budget = max(1024, kwargs.get("thinking_budget", 10000))
+                # The budget must stay below the answer's limit.
+                params["max_tokens"] = max(params["max_tokens"], budget + 4096)
+                params["thinking"] = {"type": "enabled", "budget_tokens": budget}
 
         for key in ("temperature", "top_p", "stop_sequences", "timeout"):
             if kwargs.get(key) is not None:
