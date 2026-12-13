@@ -142,8 +142,8 @@ class LLMProvider(models.Model):
                 params[key] = kwargs[key]
 
         if stream:
-            return self._anthropic_stream_response(params)
-        return self._anthropic_process_response(params)
+            return self._anthropic_stream_response(params, model)
+        return self._anthropic_process_response(params, model)
 
     # =========================================================================
     # RETRY LOGIC
@@ -212,7 +212,16 @@ class LLMProvider(models.Model):
     # RESPONSE HANDLERS
     # =========================================================================
 
-    def _anthropic_process_response(self, params):
+    def _anthropic_report_usage(self, model, usage):
+        """Hand a call's usage to the model (billing); a failure there must not lose the answer."""
+        if not model or usage is None:
+            return
+        try:
+            model._llm_usage(usage.model_dump() if hasattr(usage, "model_dump") else dict(usage))
+        except Exception:
+            _logger.exception("Reporting usage of %s failed", model.name)
+
+    def _anthropic_process_response(self, params, model=None):
         """Process non-streaming response from Anthropic.
 
         Returns:
@@ -221,6 +230,7 @@ class LLMProvider(models.Model):
         response = self._anthropic_call_with_retry(
             self.client.messages.create, **params
         )
+        self._anthropic_report_usage(model, getattr(response, "usage", None))
         result = {}
         thinking_content = []
 
@@ -248,7 +258,7 @@ class LLMProvider(models.Model):
 
         return result
 
-    def _anthropic_stream_response(self, params):
+    def _anthropic_stream_response(self, params, model=None):
         """Process streaming response from Anthropic.
 
         Retries on overloaded_error before opening the stream.  Once the
@@ -269,57 +279,65 @@ class LLMProvider(models.Model):
             stop_reason = None
             dropped_tool_call = False
 
-            for event in stream:
-                if event.type == "content_block_start":
-                    if event.content_block.type == "tool_use":
-                        tool_calls[event.index] = {
-                            "id": event.content_block.id,
-                            "name": event.content_block.name,
-                            "input": "",
-                        }
-                    elif event.content_block.type == "thinking":
-                        current_thinking = ""
+            try:
+                for event in stream:
+                    if event.type == "content_block_start":
+                        if event.content_block.type == "tool_use":
+                            tool_calls[event.index] = {
+                                "id": event.content_block.id,
+                                "name": event.content_block.name,
+                                "input": "",
+                            }
+                        elif event.content_block.type == "thinking":
+                            current_thinking = ""
 
-                elif event.type == "content_block_delta":
-                    if hasattr(event.delta, "text"):
-                        yield {"content": event.delta.text}
-                    elif hasattr(event.delta, "thinking"):
-                        current_thinking += event.delta.thinking
-                        yield {"thinking": event.delta.thinking}
-                    elif hasattr(event.delta, "partial_json"):
+                    elif event.type == "content_block_delta":
+                        if hasattr(event.delta, "text"):
+                            yield {"content": event.delta.text}
+                        elif hasattr(event.delta, "thinking"):
+                            current_thinking += event.delta.thinking
+                            yield {"thinking": event.delta.thinking}
+                        elif hasattr(event.delta, "partial_json"):
+                            if event.index in tool_calls:
+                                tool_calls[event.index]["input"] += event.delta.partial_json
+
+                    elif event.type == "message_delta":
+                        stop_reason = getattr(event.delta, "stop_reason", None) or stop_reason
+
+                    elif event.type == "content_block_stop":
                         if event.index in tool_calls:
-                            tool_calls[event.index]["input"] += event.delta.partial_json
+                            tc = tool_calls[event.index]
+                            try:
+                                parsed_input = (
+                                    json.loads(tc["input"]) if tc["input"] else {}
+                                )
+                            except json.JSONDecodeError:
+                                # Arguments cut off mid-way: running the tool with
+                                # {} would fail or, worse, do the wrong thing.
+                                dropped_tool_call = True
+                                del tool_calls[event.index]
+                                continue
 
-                elif event.type == "message_delta":
-                    stop_reason = getattr(event.delta, "stop_reason", None) or stop_reason
-
-                elif event.type == "content_block_stop":
-                    if event.index in tool_calls:
-                        tc = tool_calls[event.index]
-                        try:
-                            parsed_input = (
-                                json.loads(tc["input"]) if tc["input"] else {}
-                            )
-                        except json.JSONDecodeError:
-                            # Arguments cut off mid-way: running the tool with
-                            # {} would fail or, worse, do the wrong thing.
-                            dropped_tool_call = True
-                            del tool_calls[event.index]
-                            continue
-
-                        yield {
-                            "tool_calls": [
-                                {
-                                    "id": tc["id"],
-                                    "type": "function",
-                                    "function": {
-                                        "name": tc["name"],
-                                        "arguments": json.dumps(parsed_input),
+                            yield {
+                                "tool_calls": [
+                                    {
+                                        "id": tc["id"],
+                                        "type": "function",
+                                        "function": {
+                                            "name": tc["name"],
+                                            "arguments": json.dumps(parsed_input),
+                                        },
                                     },
-                                },
-                            ],
-                        }
-                        del tool_calls[event.index]
+                                ],
+                            }
+                            del tool_calls[event.index]
+            finally:
+                # Also when the reader stops early: what was used is still billed by Anthropic.
+                try:
+                    snapshot = stream.current_message_snapshot
+                except Exception:
+                    snapshot = None
+                self._anthropic_report_usage(model, getattr(snapshot, "usage", None))
 
             # Without this a reply that hit the output limit just stops, and a
             # tool call cut off with it disappears without a trace.

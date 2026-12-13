@@ -62,6 +62,12 @@ class LLMModel(models.Model):
         """Send chat messages using this model"""
         return self.provider_id.chat(messages, model=self, stream=stream, **kwargs)
 
+    def _llm_usage(self, usage):
+        """Called by the provider with an answered call's token usage, as the API reported it (a dict).
+
+        Does nothing here: a billing module charges for it.
+        """
+
     def embedding(self, texts):
         """Generate embeddings using this model"""
         return self.provider_id.embedding(texts, model=self)
