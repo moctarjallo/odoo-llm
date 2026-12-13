@@ -132,8 +132,9 @@ class LLMProvider(models.Model):
                 params["thinking"] = {"type": "adaptive"}
             else:
                 budget = max(1024, kwargs.get("thinking_budget", 10000))
-                # The budget must stay below the answer's limit.
-                params["max_tokens"] = max(params["max_tokens"], budget + 4096)
+                # The budget must stay below the answer's limit; a limit that already fits is kept.
+                if params["max_tokens"] <= budget:
+                    params["max_tokens"] = budget + 4096
                 params["thinking"] = {"type": "enabled", "budget_tokens": budget}
 
         for key in ("temperature", "top_p", "stop_sequences", "timeout"):
