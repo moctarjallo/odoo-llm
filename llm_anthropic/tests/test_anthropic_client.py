@@ -23,7 +23,7 @@ class TestAnthropicClient(TransactionCase):
             {"name": model_name, "provider_id": provider.id, "model_use": "chat"})
         sent = {}
         with patch.object(type(provider), "_anthropic_process_response",
-                          lambda self, params: sent.update(params)):
+                          lambda self, params, model=None: sent.update(params)):
             provider.anthropic_chat(self.env["mail.message"], model=model, extended_thinking=True, **kwargs)
         return sent
 
