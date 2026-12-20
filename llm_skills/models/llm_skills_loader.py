@@ -232,7 +232,7 @@ class LLMSkillsLoader(models.Model):
         ], limit=1)
 
         if skill:
-            if skill.content_hash == content_hash and self._skill_has_chunk(skill):
+            if skill.content_hash == content_hash and self._skill_is_indexed(skill):
                 return name, False
             skill.write({
                 "description": description,
@@ -271,6 +271,8 @@ class LLMSkillsLoader(models.Model):
         4. Call collection.embed_resources to generate and store the vector
         """
         resource = self._get_or_create_resource(skill)
+        # embed_resources marks it ready once its vector is stored, not before.
+        resource.state = "chunked"
 
         # Delete existing chunks so we re-embed fresh on update
         existing_chunks = self.env["llm.knowledge.chunk"].search([
@@ -303,8 +305,8 @@ class LLMSkillsLoader(models.Model):
         Find or create a minimal llm.resource pointing to the given llm.skill.
 
         The resource is a holder that satisfies llm.knowledge.chunk.resource_id
-        FK constraint. It is not processed through the pipeline — state stays
-        'ready' and chunking is done manually by _upsert_skill_chunk.
+        FK constraint. It is not retrieved or parsed: _upsert_skill_chunk writes
+        its one chunk, and embedding it makes it 'ready'.
         """
         SkillModel = self.env["ir.model"].search(
             [("model", "=", "llm.skill")], limit=1
@@ -325,7 +327,7 @@ class LLMSkillsLoader(models.Model):
                 "name": skill.name,
                 "model_id": SkillModel.id,
                 "res_id": skill.id,
-                "state": "ready",
+                "state": "chunked",
                 "collection_ids": [(4, self.collection_id.id)],
             })
         elif self.collection_id.id not in resource.collection_ids.ids:
@@ -333,8 +335,8 @@ class LLMSkillsLoader(models.Model):
 
         return resource
 
-    def _skill_has_chunk(self, skill) -> bool:
-        """Return True if a chunk already exists for this skill in the collection."""
+    def _skill_is_indexed(self, skill) -> bool:
+        """True if this skill's chunk has its vector: one whose embedding failed is tried again."""
         SkillModel = self.env["ir.model"].search(
             [("model", "=", "llm.skill")], limit=1
         )
@@ -344,11 +346,16 @@ class LLMSkillsLoader(models.Model):
             ("model_id", "=", SkillModel.id),
             ("res_id", "=", skill.id),
         ], limit=1)
-        if not resource:
+        chunk = self.env["llm.knowledge.chunk"].search(
+            [("resource_id", "=", resource.id)], limit=1) if resource else None
+        if not chunk:
             return False
-        return bool(self.env["llm.knowledge.chunk"].search(
-            [("resource_id", "=", resource.id)], limit=1
-        ))
+        if self.collection_id.store_id.service != "pgvector":
+            return resource.state == "ready"
+        return bool(self.env["llm.knowledge.chunk.embedding"].search_count([
+            ("chunk_id", "=", chunk.id),
+            ("embedding_model_id", "=", self.collection_id.embedding_model_id.id),
+        ], limit=1))
 
     def _deactivate_removed_skills(self, found_names: set):
         """

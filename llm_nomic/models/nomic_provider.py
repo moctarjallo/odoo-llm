@@ -6,7 +6,7 @@ from odoo import api, models
 
 _logger = logging.getLogger(__name__)
 
-NOMIC_EMBEDDING_URL = "https://api-atlas.nomic.ai/v1/embedding/text"
+NOMIC_API_BASE = "https://api-atlas.nomic.ai"
 
 # Nomic has no /models discovery endpoint — enumerate known models statically.
 NOMIC_KNOWN_MODELS = [
@@ -30,6 +30,10 @@ class LLMProvider(models.Model):
             if model_id and m["name"] != model_id:
                 continue
             yield {"name": m["name"], "details": {"id": m["name"], "capabilities": m["capabilities"]}}
+
+    def _nomic_embedding_url(self):
+        """Nomic's own address, or a gateway's that speaks the same protocol."""
+        return (self.api_base or NOMIC_API_BASE).rstrip("/") + "/v1/embedding/text"
 
     def nomic_get_client(self):
         """Return a requests.Session pre-configured with the Nomic Bearer token."""
@@ -62,7 +66,7 @@ class LLMProvider(models.Model):
             "task_type": task_type,
         }
 
-        response = self.client.post(NOMIC_EMBEDDING_URL, json=payload)
+        response = self.client.post(self._nomic_embedding_url(), json=payload)
         response.raise_for_status()
 
         data = response.json()
