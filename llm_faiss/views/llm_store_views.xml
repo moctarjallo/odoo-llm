@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<odoo>
+    <record id="llm_store_view_form_inherit_faiss" model="ir.ui.view">
+        <field name="name">llm.store.form.inherit.faiss</field>
+        <field name="model">llm.store</field>
+        <field name="inherit_id" ref="llm_store.llm_store_view_form" />
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='service']" position="after">
+                <field name="faiss_index_type" invisible="service != 'faiss'" />
+                <field name="faiss_nlist" invisible="service != 'faiss'" />
+                <field name="faiss_nprobe" invisible="service != 'faiss'" />
+                <field name="faiss_pq_m" invisible="service != 'faiss'" />
+                <field name="faiss_hnsw_m" invisible="service != 'faiss'" />
+                <field name="faiss_use_gpu" invisible="service != 'faiss'" />
+                <field name="faiss_index_dir" invisible="service != 'faiss'" />
+            </xpath>
+        </field>
+    </record>
+</odoo>
