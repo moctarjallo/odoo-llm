@@ -33,7 +33,7 @@
             >
                             <i class="fa fa-cog me-1" aria-hidden="true" />
                             <t
-                t-esc="toolCall.function and toolCall.function.name or 'Unknown Tool'"
+                t-out="toolCall.function and toolCall.function.name or 'Unknown Tool'"
               />
                         </span>
                     </t>

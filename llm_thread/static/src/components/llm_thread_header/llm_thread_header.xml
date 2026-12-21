@@ -14,7 +14,7 @@
             t-on-click="startEditingName"
             title="Click to edit"
           >
-                        <t t-esc="activeThread.name" />
+                        <t t-out="activeThread.name" />
                         <i class="fa fa-pencil ms-2 text-muted small" />
                     </h5>
                 </t>
@@ -69,7 +69,7 @@
                         <i class="fa fa-cloud me-1" />
                         <span
               t-if="currentProvider"
-              t-esc="currentProvider.name"
+              t-out="currentProvider.name"
             />
                         <span t-else="">Select Provider</span>
                     </button>
@@ -83,7 +83,7 @@
                 onSelected="() => this.selectProvider(provider)"
                 class="{'active': currentProvider?.id === provider.id}"
               >
-                                <span t-esc="provider.name" />
+                                <span t-out="provider.name" />
                             </DropdownItem>
                         </t>
                         <div
@@ -101,7 +101,7 @@
             class="btn btn-sm btn-outline-secondary dropdown-toggle"
           >
                         <i class="fa fa-cube me-1" />
-                        <span t-if="currentModel" t-esc="currentModel.name" />
+                        <span t-if="currentModel" t-out="currentModel.name" />
                         <span t-else="">Select Model</span>
                     </button>
                     <t t-set-slot="content">
@@ -140,7 +140,7 @@
                                     <div
                     class="d-flex justify-content-between align-items-center"
                   >
-                                        <span t-esc="model.name" />
+                                        <span t-out="model.name" />
                                         <t t-if="model.is_default">
                                             <span
                         class="badge bg-primary ms-2"
@@ -155,7 +155,7 @@
               >
                                 <t t-if="state.modelSearchQuery">
                                     No models found matching "<t
-                    t-esc="state.modelSearchQuery"
+                    t-out="state.modelSearchQuery"
                   />"
                                 </t>
                                 <t t-else="">
@@ -174,7 +174,7 @@
                         <i class="fa fa-wrench me-1" />
                         Tools
                         <t t-if="currentTools.length > 0">
-                            (<t t-esc="currentTools.length" />)
+                            (<t t-out="currentTools.length" />)
                         </t>
                     </button>
                     <t t-set-slot="content">
@@ -201,7 +201,7 @@
                       t-att-for="'tool_' + tool.id"
                       t-att-class="{'text-muted': state.isLoadingUpdate}"
                     >
-                                            <span t-esc="tool.name" />
+                                            <span t-out="tool.name" />
                                         </label>
                                     </div>
                                 </div>

@@ -712,24 +712,17 @@ class LLMThread(models.Model):
     # STORE INTEGRATION - For mail.store compatibility
     # ============================================================================
 
-    def _thread_to_store(self, store, fields, *, request_list=None):
-        """Extend base _thread_to_store to include LLM-specific fields."""
-        super()._thread_to_store(store, fields, request_list=request_list)
-
-        # Add LLM-specific thread data
-        for thread in self:
-            thread_data = {
-                "name": thread.name,  # Essential for UI display
-                "write_date": thread.write_date,  # For sorting in thread list
-                "channel_type": "llm_chat",  # Custom type for LLM threads
-                # Keep the related record model separate from the mail thread model.
-                "res_model": thread.model or False,
-                "res_id": thread.res_id or False,
-                "provider_id": Store.One(thread.provider_id, ["name"]),
-                "model_id": Store.One(thread.model_id, ["name"]),
-                "tool_ids": Store.Many(thread.tool_ids, ["name"]),
-            }
-            store.add_records_fields(thread, thread_data, as_thread=True)
+    def _store_thread_fields(self, res, *, request_list, **kwargs):
+        """Add LLM-specific fields to the Odoo mail store."""
+        super()._store_thread_fields(res, request_list=request_list, **kwargs)
+        res.attr("name")
+        res.attr("write_date")
+        res.attr("channel_type", "llm_chat")
+        res.attr("res_model", lambda thread: thread.model or False)
+        res.attr("res_id", lambda thread: thread.res_id or False)
+        res.one("provider_id", ["name"])
+        res.one("model_id", ["name"])
+        res.many("tool_ids", ["name"])
 
     @api.ondelete(at_uninstall=False)
     def _unlink_llm_thread(self):

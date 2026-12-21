@@ -32,16 +32,15 @@ Use cases include customer support automation, data analysis, training assistanc
 Contact: support@apexive.com
     """,
     "category": "Productivity, Discuss",
-    "version": "19.0.1.4.5",
+    "version": "20.0.1.4.5",
     "depends": ["base", "mail", "web", "llm", "llm_tool"],
     "author": "Apexive Solutions LLC",
     "website": "https://github.com/apexive/odoo-llm",
     "external_dependencies": {"python": ["markdown2"]},
     "data": [
-        "security/llm_thread_security.xml",
-        "security/ir.model.access.csv",
         "views/llm_thread_views.xml",
         "views/menu.xml",
+        'security/ir.access.csv',
     ],
     "assets": {
         "web.assets_backend": [

@@ -29,7 +29,7 @@
                 <i class="fa fa-robot me-1" role="img" aria-label="AI Chat" />
                 <span
           class="d-none d-sm-inline"
-          t-esc="state.isChattingWithLLM ? 'Exit AI' : 'AI'"
+          t-out="state.isChattingWithLLM ? 'Exit AI' : 'AI'"
         />
             </button>
         </xpath>

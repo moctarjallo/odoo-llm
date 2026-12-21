@@ -29,7 +29,7 @@
               >
                                 <option
                   t-att-value="model.model"
-                  t-esc="model.name"
+                  t-out="model.name"
                 />
                             </t>
                         </select>
@@ -92,7 +92,7 @@
                                 <i class="fa fa-search fa-2x mb-2" />
                                 <p class="mb-0">
                                     No records found for "<t
-                    t-esc="state.searchQuery"
+                    t-out="state.searchQuery"
                   />"
                                 </p>
                             </div>
@@ -115,11 +115,11 @@
                                         <div>
                                             <div
                         class="fw-medium"
-                        t-esc="record.name"
+                        t-out="record.name"
                       />
                                             <small class="text-muted">
-                                                <t t-esc="record.model" /> #<t
-                          t-esc="record.id"
+                                                <t t-out="record.model" /> #<t
+                          t-out="record.id"
                         />
                                             </small>
                                         </div>
@@ -143,11 +143,11 @@
                         <h6 class="alert-heading mb-1">Selected Record</h6>
                         <div
               class="fw-medium"
-              t-esc="state.selectedRecord.name"
+              t-out="state.selectedRecord.name"
             />
                         <small class="text-muted">
-                            <t t-esc="state.selectedRecord.model" /> #<t
-                t-esc="state.selectedRecord.id"
+                            <t t-out="state.selectedRecord.model" /> #<t
+                t-out="state.selectedRecord.id"
               />
                         </small>
                     </div>
