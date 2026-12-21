@@ -95,7 +95,9 @@ class MCPController(http.Controller):
         else:
             return result or {}
 
-    @http.route("/mcp", type="http", auth="bearer", methods=["DELETE"], csrf=False)
+    @http.route(
+        "/mcp", type="http", auth="bearer", bearer_scope="rpc", methods=["DELETE"], csrf=False
+    )
     def mcp_delete_session(self):
         """MCP endpoint for session termination"""
         return self._handle_delete_session()
