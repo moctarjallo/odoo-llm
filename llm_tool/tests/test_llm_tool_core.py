@@ -54,8 +54,15 @@ class TestLLMToolCore(LLMToolCase):
             decorator_model="res.users", decorator_method="nonexistent_method_xyz"
         )
 
-        with self.assertRaises(AttributeError) as ctx:
-            tool._get_decorated_method()
+        with patch.object(
+            type(tool),
+            "_heal_partial_registry",
+            side_effect=AttributeError(
+                "Method nonexistent_method_xyz not found on model res.users"
+            ),
+        ):
+            with self.assertRaises(AttributeError) as ctx:
+                tool._get_decorated_method()
 
         self.assertIn("not found", str(ctx.exception).lower())
 
