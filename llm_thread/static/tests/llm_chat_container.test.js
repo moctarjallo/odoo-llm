@@ -3,24 +3,13 @@
 
 import { beforeEach, expect, test } from "@odoo/hoot";
 import { LLMChatContainer } from "@llm_thread/components/llm_chat_container/llm_chat_container";
-import { makeMockEnv } from "@web/../tests/web_test_helpers";
+import { allowTranslations } from "@web/../tests/web_test_helpers";
 import { mockDate } from "@odoo/hoot-mock";
-import { registry } from "@web/core/registry";
 
 const { formatDate } = LLMChatContainer.prototype;
 
-// The labels are translated, so the localization service must have loaded the
-// translations before one is read. No other service is needed, and this
-// addon's dependency set starts dozens that read the mock server.
-beforeEach(async () => {
-  const services = registry.category("services");
-  for (const [name] of services.getEntries()) {
-    if (name !== "localization") {
-      services.remove(name);
-    }
-  }
-  await makeMockEnv();
-});
+// Labels are translated, so translations must count as loaded.
+beforeEach(() => allowTranslations());
 
 // The server sends a thread's write_date as a naive UTC string. Read as local
 // time, it aged every thread by the browser's UTC offset: a thread written two
