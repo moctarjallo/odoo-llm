@@ -233,7 +233,9 @@ class MailMessage(models.Model):
         from odoo.addons.mail.tools.discuss import Store
 
         store = Store()
-        self._to_store(store)
+        # Store.add() supplies the fields required by Odoo 19's _to_store API
+        # and serializes the message using the same defaults as mail's web client.
+        store.add(self)
         result = store.get_result()
 
         return result["mail.message"][0]
