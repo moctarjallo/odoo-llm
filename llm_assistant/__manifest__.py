@@ -26,7 +26,7 @@ Key Features:
 Use cases include creating specialized assistants for customer support, data analysis, training assistance, and more.
     """,
     "category": "Productivity, Discuss",
-    "version": "19.0.1.5.4",
+    "version": "20.0.1.5.4",
     "depends": [
         "base",
         "mail",
@@ -42,7 +42,6 @@ Use cases include creating specialized assistants for customer support, data ana
     "author": "Apexive Solutions LLC",
     "website": "https://github.com/apexive/odoo-llm",
     "data": [
-        "security/ir.model.access.csv",
         "data/llm_prompt_tag_data.xml",
         "data/llm_prompt_category_data.xml",
         "data/llm_prompt_export_data.xml",
@@ -56,6 +55,7 @@ Use cases include creating specialized assistants for customer support, data ana
         "views/llm_thread_views.xml",
         "views/llm_menu_views.xml",
         "wizards/llm_prompt_test_views.xml",
+        'security/ir.access.csv',
     ],
     "images": [
         "static/description/banner.jpeg",

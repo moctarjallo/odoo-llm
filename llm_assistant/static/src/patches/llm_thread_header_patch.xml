@@ -19,7 +19,7 @@
                     <i class="fa fa-user me-1" />
                     <span
             t-if="currentAssistant"
-            t-esc="currentAssistant.name"
+            t-out="currentAssistant.name"
           />
                     <span t-else="">No Assistant</span>
                 </button>
@@ -50,7 +50,7 @@
                   t-if="currentAssistant?.id === assistant.id"
                   class="fa fa-check me-2 text-success"
                 />
-                                <span t-esc="assistant.name" />
+                                <span t-out="assistant.name" />
                             </div>
                         </DropdownItem>
                     </t>

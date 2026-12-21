@@ -160,18 +160,11 @@ class LLMThread(models.Model):
 
         return thread, assistant, None
 
-    def _thread_to_store(self, store, fields, *, request_list=None):
-        """Extend base _thread_to_store to include assistant_id and prompt_id."""
-        super()._thread_to_store(store, fields, request_list=request_list)
-
-        # Always add assistant_id and prompt_id to thread data (either value or False)
-        for thread in self:
-            thread_data = {
-                "assistant_id": Store.One(thread.assistant_id, ["name"]),
-                # prompt_id is defined in this module, so handle it here
-                "prompt_id": Store.One(thread.prompt_id, ["name"]),
-            }
-            store.add_records_fields(thread, thread_data, as_thread=True)
+    def _store_thread_fields(self, res, *, request_list, **kwargs):
+        """Add assistant and prompt values to Odoo's mail store fields."""
+        super()._store_thread_fields(res, request_list=request_list, **kwargs)
+        res.one("assistant_id", ["name"])
+        res.one("prompt_id", ["name"])
 
     def _extract_message_content(self, message):
         """Extract text content from a message regardless of format"""
