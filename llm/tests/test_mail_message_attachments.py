@@ -23,7 +23,7 @@ class TestGetAttachmentsByMimetype(TransactionCase):
         att = self.env["ir.attachment"].create(
             {
                 "name": "a",
-                "datas": b"ZGF0YQ==",
+                "raw": b"data",
                 "mimetype": mimetype,
                 "res_model": "mail.message",
                 "res_id": self.message.id,
