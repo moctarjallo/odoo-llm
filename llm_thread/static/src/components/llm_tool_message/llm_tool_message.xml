@@ -8,16 +8,16 @@
       >
                 <i t-attf-class="fa me-2 {{ statusIconClass }}" />
                 <strong class="me-2">
-                    Tool: <t t-esc="toolName" />
+                    Tool: <t t-out="toolName" />
                 </strong>
                 <span class="text-muted small">
-                    (ID: <t t-esc="toolCallId" />)
+                    (ID: <t t-out="toolCallId" />)
                 </span>
                 <span
           t-if="status !== 'completed' and status !== 'error'"
           class="badge bg-secondary ms-2"
         >
-                    <t t-esc="status" />
+                    <t t-out="status" />
                 </span>
             </div>
 
@@ -37,7 +37,7 @@
                 </div>
                 <div t-if="state.showArgs" class="o_llm_tool_result_args mt-2">
                     <pre class="bg-light p-2 rounded small overflow-auto"><code
-              t-esc="argumentsFormatted"
+              t-out="argumentsFormatted"
             /></pre>
                 </div>
             </div>
@@ -67,13 +67,13 @@
             t-if="isError"
             class="bg-danger-subtle border border-danger text-danger p-2 rounded small overflow-auto"
           >
-                        <code t-esc="resultFormatted" />
+                        <code t-out="resultFormatted" />
                     </pre>
                     <pre
             t-else=""
             class="bg-light border p-2 rounded small overflow-auto"
           >
-                        <code t-esc="resultFormatted" />
+                        <code t-out="resultFormatted" />
                     </pre>
                 </div>
             </div>

@@ -61,13 +61,15 @@ class LLMPromptCategory(models.Model):
 
     @api.depends("child_ids")
     def _compute_prompt_count(self):
-        prompt_data = self.env["llm.prompt"].read_group(
+        prompt_data = self.env["llm.prompt"]._read_group(
             [("category_id", "child_of", self.ids)],
             ["category_id"],
-            ["category_id"],
+            ["__count"],
         )
         prompt_count_dict = {
-            data["category_id"][0]: data["category_id_count"] for data in prompt_data
+            category.id: count
+            for category, count in prompt_data
+            if category
         }
 
         for category in self:

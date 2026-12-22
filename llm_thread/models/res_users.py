@@ -13,6 +13,5 @@ class ResUsers(models.Model):
             [("user_id", "=", self.id), ("active", "=", True)], order="write_date DESC"
         )
 
-        # Use inherited _thread_to_store method from mail.thread
         if llm_threads:
-            llm_threads._thread_to_store(store)
+            store.add(llm_threads, "_store_thread_fields", as_thread=True, fields_params={"request_list": []})

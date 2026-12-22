@@ -243,7 +243,6 @@ class LLMPromptTest(models.TransientModel):
             "display_name",
             "email",
             "phone",
-            "mobile",
             "street",
             "city",
             "country_id",

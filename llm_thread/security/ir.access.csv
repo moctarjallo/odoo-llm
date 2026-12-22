@@ -1,0 +1,3 @@
+id,name,model_id,group_id/id,operation,domain
+llm_thread_rule_personal,Personal Chat Threads,llm.thread,base.group_user,cru,"[('user_id', '=', user.id)]"
+llm_thread_rule_manager,All Chat Threads,llm.thread,llm.group_llm_manager,crud,

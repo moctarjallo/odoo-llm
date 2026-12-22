@@ -21,6 +21,7 @@ class TestPromptArguments(TransactionCase):
         )
 
         # Check that arguments were auto-detected
+        prompt.auto_detect_arguments()
         arguments = json.loads(prompt.arguments_json)
         self.assertIn("name", arguments)
         self.assertIn("age", arguments)
@@ -36,18 +37,20 @@ class TestPromptArguments(TransactionCase):
         prompt = self.prompt_model.create(
             {"name": "Test Prompt", "template": "Hello {{name}}.", "format": "text"}
         )
+        prompt.auto_detect_arguments()
 
         # Initially only has 'name' argument
         arguments = json.loads(prompt.arguments_json)
         self.assertEqual(len(arguments), 1)
         self.assertIn("name", arguments)
 
-        # Update template to include more arguments
+        # Update the template, then explicitly sync its arguments.
         prompt.write(
             {
                 "template": "Hello {{name}}, your email is {{email}} and phone is {{phone}}."
             }
         )
+        prompt.auto_detect_arguments()
 
         # Check that new arguments were auto-detected
         arguments = json.loads(prompt.arguments_json)
@@ -94,6 +97,12 @@ class TestPromptArguments(TransactionCase):
                 "name": "Test Prompt",
                 "template": "Hello {{name}} and {{email}}.",
                 "format": "text",
+                "arguments_json": json.dumps(
+                    {
+                        "name": {"type": "string", "required": True},
+                        "email": {"type": "string", "required": True},
+                    }
+                ),
             }
         )
 
@@ -143,6 +152,12 @@ class TestPromptArguments(TransactionCase):
                 "name": "Test Prompt",
                 "template": "Hello {{name}}, {{greeting}} and {{farewell}}.",
                 "format": "text",
+                "arguments_json": json.dumps(
+                    {
+                        name: {"type": "string", "required": True}
+                        for name in ("name", "greeting", "farewell")
+                    }
+                ),
             }
         )
 

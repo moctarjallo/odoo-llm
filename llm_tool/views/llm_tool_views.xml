@@ -160,7 +160,7 @@
           name="requires_consent"
           domain="[('requires_user_consent', '=', True)]"
         />
-                <group expand="0" string="Group By">
+                <group name="group_by">
                     <filter
             string="Implementation"
             name="group_by_implementation"

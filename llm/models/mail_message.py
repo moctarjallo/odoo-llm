@@ -163,7 +163,7 @@ class MailMessage(models.Model):
             else:
                 message.llm_role = False
 
-    @tools.ormcache()
+    @api.ormcache()
     def get_llm_roles(self):
         """Get cached mapping of LLM subtype IDs to clean role names and vice versa.
 
@@ -228,13 +228,13 @@ class MailMessage(models.Model):
         return {message: message.llm_role == role for message in self}
 
     def to_store_format(self):
-        """Convert message to store format compatible with Odoo 18.0. Used by frontend js components"""
+        """Convert a message to the mail store format used by the frontend."""
         self.ensure_one()
         from odoo.addons.mail.tools.discuss import Store
 
         store = Store()
-        self._to_store(store)
-        result = store.get_result()
+        store.add(self, "_store_message_fields")
+        result = store.as_dict()
 
         return result["mail.message"][0]
 
@@ -262,7 +262,7 @@ class MailMessage(models.Model):
         return self.attachment_ids.filtered(
             lambda att: att.mimetype
             and att.mimetype.split(";", 1)[0].strip().lower() in mimetypes
-            and att.datas,
+            and att.raw,
         )
 
     # Max pixel dimension when sending images to the LLM for vision/understanding.
@@ -284,7 +284,7 @@ class MailMessage(models.Model):
         images = []
         for att in self._get_attachments_by_mimetype(SUPPORTED_IMAGE_MIMETYPES):
             try:
-                raw_bytes = base64.b64decode(att.datas)
+                raw_bytes = att.raw
                 real_mimetype = _detect_image_mimetype(raw_bytes)
                 used_mimetype = real_mimetype or att.mimetype
 
@@ -357,7 +357,7 @@ class MailMessage(models.Model):
         return [
             {
                 "mimetype": att.mimetype,
-                "data": att.datas.decode("utf-8"),
+                "data": base64.b64encode(att.raw).decode("utf-8"),
                 "name": att.name or "document.pdf",
             }
             for att in self._get_attachments_by_mimetype(PDF_MIMETYPES)
@@ -368,7 +368,7 @@ class MailMessage(models.Model):
         texts = []
         for att in self._get_attachments_by_mimetype(TEXT_MIMETYPES):
             try:
-                raw_data = base64.b64decode(att.datas)
+                raw_data = att.raw
                 content = raw_data.decode("utf-8")
                 texts.append(
                     {
@@ -390,13 +390,13 @@ class MailMessage(models.Model):
         audios = []
         for att in self._get_attachments_by_mimetype(AUDIO_MIMETYPES):
             try:
-                raw_bytes = base64.b64decode(att.datas)
+                raw_bytes = att.raw
                 audio_format = _detect_audio_format(raw_bytes)
                 if audio_format:
                     audios.append(
                         {
                             "format": audio_format,
-                            "data": att.datas.decode("utf-8"),
+                            "data": base64.b64encode(att.raw).decode("utf-8"),
                             "name": att.name or "audio",
                         },
                     )
@@ -451,7 +451,7 @@ class MailMessage(models.Model):
 
         for message in self:
             for att in message.attachment_ids:
-                if not att.mimetype or not att.datas:
+                if not att.mimetype or not att.raw:
                     continue
 
                 mimetype = att.mimetype

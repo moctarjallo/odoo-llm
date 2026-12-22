@@ -1,6 +1,7 @@
 import logging
 
 from odoo import _, api, fields, models
+from odoo.addons.mail.tools.discuss import Store
 from odoo.exceptions import UserError
 
 _logger = logging.getLogger(__name__)
@@ -159,32 +160,11 @@ class LLMThread(models.Model):
 
         return thread, assistant, None
 
-    def _thread_to_store(self, store, **kwargs):
-        """Extend base _thread_to_store to include assistant_id and prompt_id."""
-        super()._thread_to_store(store, **kwargs)
-
-        # Always add assistant_id and prompt_id to thread data (either value or False)
-        for thread in self:
-            thread_data = {
-                "id": thread.id,
-                "model": "llm.thread",
-                "assistant_id": {
-                    "id": thread.assistant_id.id,
-                    "name": thread.assistant_id.name,
-                    "model": "llm.assistant",
-                }
-                if thread.assistant_id
-                else False,
-                # prompt_id is defined in this module, so handle it here
-                "prompt_id": {
-                    "id": thread.prompt_id.id,
-                    "name": thread.prompt_id.name,
-                    "model": "llm.prompt",
-                }
-                if thread.prompt_id
-                else False,
-            }
-            store.add("mail.thread", thread_data)
+    def _store_thread_fields(self, res, *, request_list, **kwargs):
+        """Add assistant and prompt values to Odoo's mail store fields."""
+        super()._store_thread_fields(res, request_list=request_list, **kwargs)
+        res.one("assistant_id", ["name"])
+        res.one("prompt_id", ["name"])
 
     def _extract_message_content(self, message):
         """Extract text content from a message regardless of format"""

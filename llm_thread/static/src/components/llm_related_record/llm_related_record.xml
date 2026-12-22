@@ -29,14 +29,14 @@
               style="max-width: 150px;"
             >
                             <t t-if="state.relatedRecordDisplayName">
-                                <t t-esc="state.relatedRecordDisplayName" />
+                                <t t-out="state.relatedRecordDisplayName" />
                             </t>
                             <t t-elif="state.isLoading">
                                 Loading...
                             </t>
                             <t t-else="">
-                                <t t-esc="props.thread.res_model" /> #<t
-                  t-esc="props.thread.res_id"
+                                <t t-out="props.thread.res_model" /> #<t
+                  t-out="props.thread.res_id"
                 />
                             </t>
                         </span>

@@ -1,6 +1,9 @@
 import inspect
 import json
 import logging
+import collections.abc
+import functools
+import typing
 from typing import Any, get_type_hints
 
 from pydantic import create_model
@@ -8,6 +11,45 @@ from pydantic import create_model
 from odoo import _, api, fields, models
 
 _logger = logging.getLogger(__name__)
+
+
+def _method_with_resolved_signature(method):
+    """Wrap a method with annotations safe for schema inspection."""
+    signature = inspect.signature(method, eval_str=False)
+    namespace = dict(vars(typing))
+    namespace.update(vars(collections.abc))
+    namespace.update({"Any": Any})
+    globals_dict = getattr(method, "__globals__", {})
+    parameters = []
+    annotations = {}
+
+    def resolve(annotation):
+        if not isinstance(annotation, str):
+            return annotation
+        try:
+            return eval(annotation, globals_dict, namespace)
+        except (NameError, SyntaxError, TypeError, AttributeError):
+            return Any
+
+    for parameter in signature.parameters.values():
+        annotation = resolve(parameter.annotation)
+        parameters.append(parameter.replace(annotation=annotation))
+        if annotation is not inspect.Parameter.empty:
+            annotations[parameter.name] = annotation
+    return_annotation = resolve(signature.return_annotation)
+    if return_annotation is not inspect.Signature.empty:
+        annotations["return"] = return_annotation
+    safe_signature = signature.replace(
+        parameters=parameters, return_annotation=return_annotation
+    )
+
+    @functools.wraps(method)
+    def wrapper(*args, **kwargs):
+        return method(*args, **kwargs)
+
+    wrapper.__signature__ = safe_signature
+    wrapper.__annotations__ = annotations
+    return wrapper
 
 
 class LLMTool(models.Model):
@@ -102,18 +144,14 @@ class LLMTool(models.Model):
         "Set to false to manually manage this tool's configuration.",
     )
 
-    _sql_constraints = [
-        (
-            "unique_function_tool",
-            "UNIQUE(decorator_model, decorator_method)",
-            "A tool for this model and method combination already exists!",
-        ),
-        (
-            "unique_tool_name",
-            "UNIQUE(name)",
-            "A tool with this name already exists! Tool names must be unique.",
-        ),
-    ]
+    _unique_function_tool = models.Constraint(
+        "UNIQUE(decorator_model, decorator_method)",
+        "A tool for this model and method combination already exists!",
+    )
+    _unique_tool_name = models.Constraint(
+        "UNIQUE(name)",
+        "A tool with this name already exists! Tool names must be unique.",
+    )
 
     @api.model
     def _selection_implementation(self):
@@ -132,8 +170,13 @@ class LLMTool(models.Model):
 
     def get_pydantic_model_from_signature(self, method):
         """Create a Pydantic model from a method signature"""
-        type_hints = get_type_hints(method)
         signature = inspect.signature(method)
+        try:
+            type_hints = get_type_hints(method)
+        except (NameError, TypeError, AttributeError):
+            # Core methods may use postponed annotations whose names are only
+            # available to type checkers, not in the runtime globals.
+            type_hints = {}
         fields = {}
 
         for param_name, param in signature.parameters.items():
@@ -228,7 +271,7 @@ class LLMTool(models.Model):
         # Use MCP SDK's func_metadata to generate proper schema
         from mcp.server.fastmcp.utilities.func_metadata import func_metadata
 
-        func_meta = func_metadata(method_func)
+        func_meta = func_metadata(_method_with_resolved_signature(method_func))
 
         # Get MCP-compatible schema
         schema = func_meta.arg_model.model_json_schema(by_alias=True)

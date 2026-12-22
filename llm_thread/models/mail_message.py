@@ -2,7 +2,7 @@ import logging
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
-from odoo.osv import expression
+from odoo.fields import Domain
 
 _logger = logging.getLogger(__name__)
 
@@ -38,32 +38,18 @@ class MailMessage(models.Model):
         if is_llm_thread:
             # Add LLM role filter for LLM threads - only show messages with llm_role
             llm_role_filter = [("llm_role", "!=", False)]
-            domain = expression.AND([domain, llm_role_filter])
+            domain = Domain(domain) & Domain(llm_role_filter)
 
         # Call parent method with modified domain
         return super()._message_fetch(domain, search_term, before, after, around, limit)
 
-    def _extras_to_store(self, store, format_reply):
+    def _store_extra_fields(self, res, *, format_reply):
         """Add LLM-specific fields to the message store."""
-        super()._extras_to_store(store, format_reply)
-
-        for message in self:
-            data = {}
-
-            # Add LLM-specific fields
-            if hasattr(message, "llm_role") and message.llm_role:
-                data["llm_role"] = message.llm_role
-                # Set is_note=True for LLM messages to get the right bubble style
-                data["is_note"] = True
-
-            if hasattr(message, "user_vote"):
-                data["user_vote"] = message.user_vote
-
-            if hasattr(message, "body_json") and message.body_json:
-                data["body_json"] = message.body_json
-
-            if data:  # Only add to store if we have data
-                store.add(message, data)
+        super()._store_extra_fields(res, format_reply=format_reply)
+        res.attr("llm_role")
+        res.attr("user_vote")
+        res.attr("body_json")
+        res.attr("is_note", lambda message: bool(message.llm_role))
 
     def set_user_vote(self, vote_value):
         """Sets the user vote on this message, performing validation checks."""
