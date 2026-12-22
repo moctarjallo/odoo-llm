@@ -91,7 +91,7 @@ class LLMAssistant(models.Model):
         ondelete="restrict",
         tracking=True,
         required=True,
-        auto_join=True,
+        bypass_search_access=True,
         help="Prompt template to use for generating system prompts",
     )
 
@@ -178,9 +178,7 @@ class LLMAssistant(models.Model):
         help="Format of the template (text, yaml, json)",
     )
 
-    _sql_constraints = [
-        ("unique_code", "UNIQUE(code)", "Assistant code must be unique."),
-    ]
+    _unique_code = models.Constraint("UNIQUE(code)", "Assistant code must be unique.")
 
     @api.depends("prompt_id", "default_values")
     def _compute_system_prompt_preview(self):
@@ -548,11 +546,11 @@ class LLMAssistant(models.Model):
             return self.search([])
 
         # Assistants allowed for user's groups
-        if user.groups_id:
+        if user.group_ids:
             domain = [
                 "|",
                 ("is_public", "=", True),
-                ("allowed_group_ids", "in", user.groups_id.ids),
+                ("allowed_group_ids", "in", user.group_ids.ids),
             ]
         else:
             # If user has no groups, only public assistants

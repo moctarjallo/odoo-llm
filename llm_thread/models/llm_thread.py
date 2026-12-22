@@ -8,6 +8,7 @@ from markupsafe import Markup
 from psycopg2 import OperationalError
 
 from odoo import _, api, fields, models
+from odoo.addons.mail.tools.discuss import Store
 from odoo.exceptions import UserError
 
 _logger = logging.getLogger(__name__)
@@ -220,7 +221,6 @@ class LLMThread(models.Model):
     # MESSAGE POST OVERRIDES - Clean integration with mail.thread
     # ============================================================================
 
-    @api.returns("mail.message", lambda value: value.id)
     def message_post(
         self,
         *,
@@ -712,50 +712,24 @@ class LLMThread(models.Model):
     # STORE INTEGRATION - For mail.store compatibility
     # ============================================================================
 
-    def _thread_to_store(self, store, **kwargs):
+    def _thread_to_store(self, store, fields, *, request_list=None):
         """Extend base _thread_to_store to include LLM-specific fields."""
-        super()._thread_to_store(store, **kwargs)
+        super()._thread_to_store(store, fields, request_list=request_list)
 
         # Add LLM-specific thread data
         for thread in self:
-            # Build the data dict with only the fields we need
             thread_data = {
-                "id": thread.id,
-                "model": "llm.thread",
                 "name": thread.name,  # Essential for UI display
                 "write_date": thread.write_date,  # For sorting in thread list
                 "channel_type": "llm_chat",  # Custom type for LLM threads
+                # Keep the related record model separate from the mail thread model.
+                "res_model": thread.model or False,
+                "res_id": thread.res_id or False,
+                "provider_id": Store.One(thread.provider_id, ["name"]),
+                "model_id": Store.One(thread.model_id, ["name"]),
+                "tool_ids": Store.Many(thread.tool_ids, ["name"]),
             }
-
-            # Related record fields (for linking threads to Odoo records)
-            # Use res_model to avoid conflict with "model": "llm.thread"
-            if thread.model:
-                thread_data["res_model"] = thread.model
-            if thread.res_id:
-                thread_data["res_id"] = thread.res_id
-
-            # Add LLM-specific fields using proper Store.one/Store.many format
-            if thread.provider_id:
-                thread_data["provider_id"] = {
-                    "id": thread.provider_id.id,
-                    "name": thread.provider_id.name,
-                    "model": "llm.provider",
-                }
-
-            if thread.model_id:
-                thread_data["model_id"] = {
-                    "id": thread.model_id.id,
-                    "name": thread.model_id.name,
-                    "model": "llm.model",
-                }
-
-            if thread.tool_ids:
-                thread_data["tool_ids"] = [
-                    {"id": tool.id, "name": tool.name, "model": "llm.tool"}
-                    for tool in thread.tool_ids
-                ]
-
-            store.add("mail.thread", thread_data)
+            store.add_records_fields(thread, thread_data, as_thread=True)
 
     @api.ondelete(at_uninstall=False)
     def _unlink_llm_thread(self):
