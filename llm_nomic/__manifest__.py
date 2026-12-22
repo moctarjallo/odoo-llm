@@ -7,7 +7,7 @@
     """,
     "author": "Ordomatics",
     "category": "Technical",
-    "version": "18.0.1.1.0",
+    "version": "20.0.1.1.0",
     "depends": ["llm"],
     "license": "LGPL-3",
     "installable": True,
