@@ -17,31 +17,20 @@ class MailMessage(models.Model):
     )
 
     @api.model
-    def _message_fetch(
-        self, domain, search_term=None, before=None, after=None, around=None, limit=30
-    ):
-        """Override to filter only LLM messages for llm.thread model.
+    def _message_fetch(self, domain, *, thread=None, **kwargs):
+        """An AI conversation shows only its LLM messages (user, assistant, tool),
+        not the notifications the thread also collects."""
+        if getattr(thread, "_name", None) == "llm.thread" or self._domain_is_llm_thread(domain):
+            domain = Domain(True if domain is None else domain) & Domain("llm_role", "!=", False)
+        return super()._message_fetch(domain, thread=thread, **kwargs)
 
-        For LLM threads, we only want to display messages that have an llm_role
-        (user, assistant, tool), not system notifications or other message types
-        that would clutter the AI conversation interface.
-        """
-        # Check if this is for an llm.thread model
-        is_llm_thread = any(
-            condition[0] == "model"
-            and condition[1] == "="
-            and condition[2] == "llm.thread"
-            for condition in domain
-            if isinstance(condition, (list, tuple)) and len(condition) == 3
+    @api.model
+    def _domain_is_llm_thread(self, domain):
+        return bool(domain) and any(
+            isinstance(term, (list, tuple)) and len(term) == 3
+            and tuple(term[:2]) == ("model", "=") and term[2] == "llm.thread"
+            for term in domain
         )
-
-        if is_llm_thread:
-            # Add LLM role filter for LLM threads - only show messages with llm_role
-            llm_role_filter = [("llm_role", "!=", False)]
-            domain = Domain(domain) & Domain(llm_role_filter)
-
-        # Call parent method with modified domain
-        return super()._message_fetch(domain, search_term, before, after, around, limit)
 
     def _extras_to_store(self, store, format_reply):
         """Add LLM-specific fields to the message store."""

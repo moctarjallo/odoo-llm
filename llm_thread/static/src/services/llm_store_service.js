@@ -52,7 +52,7 @@ export const llmStoreService = {
           );
       },
 
-      // LLM-specific methods using standard fetchData approach
+      // LLM-specific methods
       async ensureThreadLoaded(threadId) {
         // Check if thread already exists in mailStore
         const thread = mailStore.Thread.get({
@@ -152,7 +152,7 @@ export const llmStoreService = {
             );
 
             // Get the created message and add it to the thread's messages collection
-            const createdMessage = mailStore.Message.get(data.message.id);
+            const createdMessage = mailStore["mail.message"].get(data.message.id);
 
             // Add message to the correct thread's messages collection (not the active thread)
             const createThread = mailStore.Thread.get({
@@ -263,7 +263,7 @@ export const llmStoreService = {
       // Thread selection using standard Odoo patterns
       async selectThread(threadId) {
         try {
-          // Ensure thread is loaded using standard fetchData
+          // Ensure thread is loaded
           const thread = await this.ensureThreadLoaded(threadId);
           if (!thread) {
             throw new Error("Thread not found or failed to load");
@@ -344,11 +344,8 @@ export const llmStoreService = {
 
       // Refresh threads and select specific thread
       async refreshThreadsAndSelect(threadId) {
-        // Use proper fetchData to refresh thread data
-        // Will trigger proper reload of all threads
-        await mailStore.fetchData({
-          init_messaging: {},
-        });
+        // Reload the user's threads (res.users._init_messaging adds them)
+        await mailStore.fetchStoreData("init_messaging");
 
         // Wait a moment for threads to be populated
         await new Promise((resolve) => setTimeout(resolve, 100));
@@ -495,7 +492,7 @@ export const llmStoreService = {
       llmStore.initialize();
     });
 
-    // NOTE: No longer need thread subscription since threads load automatically via fetchData
+    // NOTE: threads load with init_messaging, no subscription needed
 
     return llmStore;
   },
