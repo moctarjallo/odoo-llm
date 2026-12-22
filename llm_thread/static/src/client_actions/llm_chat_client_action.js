@@ -40,7 +40,7 @@ export class LLMChatClientAction extends Component {
       // Wait for both mailStore and llmStore to be ready
       // mailStore.isReady ensures threads are loaded via init_messaging
       // llmStore.isReady ensures providers, models, tools are loaded
-      await Promise.all([this.mailStore.isReady, this.llmStore.isReady]);
+      await Promise.all([this.mailStore.isReadyPromise, this.llmStore.isReady]);
 
       const activeId = this.getActiveId(props);
 

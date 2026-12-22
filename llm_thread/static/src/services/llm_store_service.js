@@ -1,7 +1,6 @@
 /** @odoo-module **/
 
 import { _t } from "@web/core/l10n/translation";
-import { Deferred } from "@web/core/utils/concurrency";
 import { reactive } from "@odoo/owl";
 import { registry } from "@web/core/registry";
 
@@ -13,6 +12,7 @@ export const llmStoreService = {
   dependencies: ["orm", "mail.store", "notification"],
 
   start(env, { orm, "mail.store": mailStore, notification }) {
+    const ready = Promise.withResolvers();
     const llmStore = reactive({
       // NOTE: Threads are now loaded via standard mail.store, no need for separate Map
       // Map<id, LLMModel>
@@ -26,7 +26,7 @@ export const llmStoreService = {
       // Map<threadId, EventSource>
       eventSources: new Map(),
       // Resolves when LLM data is loaded
-      isReady: new Deferred(),
+      isReady: ready.promise,
       // Pending AI chat open from client action (bypasses unreliable bus)
       // { threadId, model, resId, autoGenerate }
       pendingOpenInChatter: null,
@@ -471,10 +471,10 @@ export const llmStoreService = {
           const loaders = this.getDataLoaders();
           await Promise.all(loaders.map((loader) => loader.call(this)));
           // NOTE: LLM threads are now loaded automatically via res.users._init_messaging()
-          this.isReady.resolve();
+          ready.resolve();
         } catch (error) {
           console.error("Error initializing LLM store:", error);
-          this.isReady.reject(error);
+          ready.reject(error);
         }
       },
 
@@ -488,7 +488,7 @@ export const llmStoreService = {
     });
 
     // Initialize LLM data after mailStore is ready (which calls init_messaging)
-    mailStore.isReady.then(() => {
+    mailStore.isReadyPromise.then(() => {
       llmStore.initialize();
     });
 
