@@ -176,7 +176,7 @@ class LLMMCPServerConfig(models.Model):
             if self.external_url
             else self.env["ir.config_parameter"]
             .sudo()
-            .get_param("web.base.url", "http://localhost:8069")
+            .get_str("web.base.url", "http://localhost:8069")
             .rstrip("/")
         )
         return f"{base}{self.endpoint_path or '/mcp'}"
