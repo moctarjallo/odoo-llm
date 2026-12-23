@@ -284,7 +284,10 @@ export const llmStoreService = {
 
       // Create new thread with default provider and model
       async createNewThread({ recordModel, recordId } = {}) {
-        // Get first available provider and model
+        // Providers and models load when the web client starts; one set up since then is missing.
+        if (!this.getFirstAvailableProvider() || !this.getFirstAvailableModel()) {
+          await Promise.all([this.loadLLMProviders(), this.loadLLMModels()]);
+        }
         const firstProvider = this.getFirstAvailableProvider();
         const firstModel = this.getFirstAvailableModel();
 
