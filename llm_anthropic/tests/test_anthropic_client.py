@@ -37,3 +37,15 @@ class TestAnthropicClient(TransactionCase):
             params = self._thinking_params(name)
             self.assertEqual(params["thinking"]["type"], "enabled", name)
             self.assertLess(params["thinking"]["budget_tokens"], params["max_tokens"], name)
+
+    def test_every_claude_model_reads_images_and_pdfs(self):
+        provider = self._provider()
+        for name in ("claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2", "claude-opus-5-5"):
+            details = provider._anthropic_parse_model(type("Model", (), {"id": name})())["details"]
+            self.assertEqual(provider._determine_model_use(name, details["capabilities"]), "multimodal", name)
+
+    def test_a_multimodal_model_answers_chat_requests(self):
+        provider = self._provider()
+        model = self.env["llm.model"].create(
+            {"name": "claude-sonnet-5-6", "provider_id": provider.id, "model_use": "multimodal"})
+        self.assertEqual(provider.get_model(model_use="chat"), model)
