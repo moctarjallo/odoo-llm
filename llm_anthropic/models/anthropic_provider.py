@@ -662,11 +662,8 @@ class LLMProvider(models.Model):
         Returns:
             dict: {"name": str, "details": dict}
         """
-        capabilities = ["chat"]
-
-        model_id = model.id.lower()
-        if "opus" in model_id or "claude-3" in model_id or "claude-4" in model_id:
-            capabilities.append("multimodal")
+        # Every Claude model reads images and PDFs.
+        capabilities = ["chat", "multimodal"]
 
         return {
             "name": model.id,
