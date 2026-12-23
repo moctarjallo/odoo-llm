@@ -372,14 +372,12 @@ class LLMProvider(models.Model):
         # Get models from provider
         models = self.model_ids
 
-        # Filter for default model of requested type
-        default_models = models.filtered(
-            lambda m: m.default and m.model_use == model_use,
-        )
+        # A multimodal model chats too.
+        uses = {"chat", "multimodal"} if model_use == "chat" else {model_use}
+        default_models = models.filtered(lambda m: m.default and m.model_use in uses)
 
         if not default_models:
-            # Fallback to any model of requested type
-            default_models = models.filtered(lambda m: m.model_use == model_use)
+            default_models = models.filtered(lambda m: m.model_use in uses)
 
         if not default_models:
             raise ValueError(f"No {model_use} model found for provider {self.name}")
