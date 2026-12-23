@@ -1,4 +1,5 @@
 from odoo import _, fields, models
+from odoo.tools import SQL
 from odoo.exceptions import ValidationError
 
 from odoo.addons.base.models.res_users import check_identity
@@ -51,11 +52,14 @@ class APIKeyDescriptionMCP(models.TransientModel):
         }
 
 
-class LlmMcpKeyShow(models.AbstractModel):
+class LlmMcpKeyShow(models.Model):
     """Show MCP Key with ready-to-use configuration snippets."""
 
     _name = "llm.mcp.key.show"
     _description = "Show MCP Key with Configs"
+    # Odoo 20 refuses new() on abstract models; core's res.users.apikeys.show is table-less like this.
+    _auto = False
+    _table_sql = SQL("(0)")
 
     # Required for onchange that returns the key value
     id = fields.Id()
