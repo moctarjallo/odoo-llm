@@ -1,7 +1,7 @@
 /** @odoo-module **/
 
 import { _t } from "@web/core/l10n/translation";
-import { Component, onWillDestroy, onWillStart, useState } from "@odoo/owl";
+import { Component, onWillDestroy, onWillStart, useProps } from "@odoo/owl";
 import { LLMChatContainer } from "@llm_thread/components/llm_chat_container/llm_chat_container";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
@@ -12,12 +12,13 @@ import { useService } from "@web/core/utils/hooks";
  */
 export class LLMChatClientAction extends Component {
   static components = { LLMChatContainer };
-  static props = ["*"];
   static template = "llm_thread.LLMChatClientAction";
 
   setup() {
-    this.llmStore = useState(useService("llm.store"));
-    this.mailStore = useState(useService("mail.store"));
+    this.props = useProps();
+    this.llmStore = useService("llm.store");
+    this.mailStore = useService("mail.store");
+    this.action = useService("action");
     this.orm = useService("orm");
     this.notification = useService("notification");
 
@@ -40,7 +41,7 @@ export class LLMChatClientAction extends Component {
       // Wait for both mailStore and llmStore to be ready
       // mailStore.isReady ensures threads are loaded via init_messaging
       // llmStore.isReady ensures providers, models, tools are loaded
-      await Promise.all([this.mailStore.isReady, this.llmStore.isReady]);
+      await Promise.all([this.mailStore.isReadyPromise, this.llmStore.isReady]);
 
       const activeId = this.getActiveId(props);
 
@@ -84,14 +85,14 @@ export class LLMChatClientAction extends Component {
    */
   async handleThreadSelection(activeId) {
     const threadId = parseInt(activeId.split("_")[1], 10);
-    const existingThread = this.mailStore.Thread.get({
+    const existingThread = this.mailStore["mail.thread"].get({
       model: "llm.thread",
       id: threadId,
     });
 
     if (!existingThread) {
       await this.loadUserThreads();
-      const threadAfterLoad = this.mailStore.Thread.get({
+      const threadAfterLoad = this.mailStore["mail.thread"].get({
         model: "llm.thread",
         id: threadId,
       });

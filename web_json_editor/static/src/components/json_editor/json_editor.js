@@ -4,8 +4,10 @@ import {
   Component,
   onMounted,
   onWillUnmount,
+  signal,
+  t,
   useEffect,
-  useRef,
+  useProps,
 } from "@odoo/owl";
 import { registry } from "@web/core/registry";
 
@@ -17,47 +19,58 @@ import { registry } from "@web/core/registry";
  */
 export class JsonEditorComponent extends Component {
   setup() {
-    this.editorRef = useRef("editor");
+    this.props = useProps({
+      value: t.or([t.object(), t.string()]).optional(),
+      onChange: t.function().optional(),
+      onError: t.function().optional(),
+      onValidationError: t.function().optional(),
+      height: t.string().optional(),
+      mode: t.string().optional(),
+      modes: t.array().optional(),
+      schema: t.object().optional(),
+      schemaRefs: t.object().optional(),
+      search: t.boolean().optional(),
+      history: t.boolean().optional(),
+      indentation: t.number().optional(),
+      mainMenuBar: t.boolean().optional(),
+      navigationBar: t.boolean().optional(),
+      statusBar: t.boolean().optional(),
+      colorPicker: t.boolean().optional(),
+      allowSchemaSuggestions: t.boolean().optional(),
+      autocomplete: t.object().optional(),
+    });
+    this.editorRef = signal.ref(HTMLElement);
     this.editor = null;
 
     onMounted(() => this.initEditor());
     onWillUnmount(() => this.destroyEditor());
 
-    useEffect(
-      () => {
-        if (this.editor && this.props.value !== undefined) {
-          try {
-            const currentValue = this.editor.get();
-            // Avoid re-setting if the editor's current value is already what's in props.value
-            // This helps prevent potential cursor jumps or loss of intermediate (invalid) user input.
-            if (
-              JSON.stringify(currentValue) !== JSON.stringify(this.props.value)
-            ) {
-              this.setValue(this.props.value);
-            }
-          } catch (e) {
-            // If editor.get() fails (e.g. invalid JSON in 'code' mode), still try to set value from props.
-            this.setValue(this.props.value);
+    // Read props before `this.editor`: the effect re-runs only on what it read.
+    useEffect(() => {
+      const value = this.props.value;
+      if (this.editor && value !== undefined) {
+        try {
+          // Skip identical values to keep the cursor and unsaved input
+          if (JSON.stringify(this.editor.get()) !== JSON.stringify(value)) {
+            this.setValue(value);
           }
+        } catch {
+          // The editor throws on invalid JSON in code mode
+          this.setValue(value);
         }
-      },
-      // Dependency array: rerun effect if props.value changes
-      () => [this.props.value]
-    );
+      }
+    });
 
-    // Update editor options when schema changes
-    useEffect(
-      () => {
-        if (this.editor && this.props.schema) {
-          this.updateSchema(this.props.schema);
-        }
-      },
-      () => [this.props.schema]
-    );
+    useEffect(() => {
+      const schema = this.props.schema;
+      if (this.editor && schema) {
+        this.updateSchema(schema);
+      }
+    });
   }
 
   initEditor() {
-    if (!this.editorRef.el) return;
+    if (!this.editorRef()) return;
 
     // Default options
     const mode = this.props.mode || "code";
@@ -95,7 +108,7 @@ export class JsonEditorComponent extends Component {
     }
 
     // Create editor
-    this.editor = new JSONEditor(this.editorRef.el, options);
+    this.editor = new JSONEditor(this.editorRef(), options);
 
     // Set initial value
     if (this.props.value) {
@@ -336,26 +349,6 @@ export class JsonEditorComponent extends Component {
 }
 
 JsonEditorComponent.template = "web_json_editor.JsonEditorComponent";
-JsonEditorComponent.props = {
-  value: { type: [Object, String], optional: true },
-  onChange: { type: Function, optional: true },
-  onError: { type: Function, optional: true },
-  onValidationError: { type: Function, optional: true },
-  height: { type: String, optional: true, default: "400px" },
-  mode: { type: String, optional: true, default: "code" },
-  modes: { type: Array, optional: true },
-  schema: { type: Object, optional: true },
-  schemaRefs: { type: Object, optional: true },
-  search: { type: Boolean, optional: true, default: true },
-  history: { type: Boolean, optional: true, default: true },
-  indentation: { type: Number, optional: true, default: 2 },
-  mainMenuBar: { type: Boolean, optional: true, default: true },
-  navigationBar: { type: Boolean, optional: true, default: true },
-  statusBar: { type: Boolean, optional: true, default: true },
-  colorPicker: { type: Boolean, optional: true, default: true },
-  allowSchemaSuggestions: { type: Boolean, optional: true, default: true },
-  autocomplete: { type: Object, optional: true },
-};
 
 // Register the component
 registry.category("components").add("json_editor", JsonEditorComponent);

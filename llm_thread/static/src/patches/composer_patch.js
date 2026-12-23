@@ -4,7 +4,6 @@ import { _t } from "@web/core/l10n/translation";
 import { Composer } from "@mail/core/common/composer";
 import { patch } from "@web/core/utils/patch";
 import { useService } from "@web/core/utils/hooks";
-import { useState } from "@odoo/owl";
 
 /**
  * Patch Composer to handle LLM threads
@@ -15,14 +14,7 @@ patch(Composer.prototype, {
   setup() {
     super.setup();
 
-    // Initialize LLM store in setup - wrap with useState for reactivity (like Odoo does)
-    try {
-      this.llmStore = useState(useService("llm.store"));
-    } catch (error) {
-      // LLM service might not be available, that's ok
-      console.warn("LLM store service not available:", error.message);
-      this.llmStore = null;
-    }
+    this.llmStore = useService("llm.store");
   },
 
   /**
@@ -54,7 +46,7 @@ patch(Composer.prototype, {
 
   async sendMessage() {
     if (this.isLLMThread && this.llmStore) {
-      const content = this.props.composer.text?.trim();
+      const content = this.props.composer.composerText?.trim();
       const attachments = this.props.composer.attachments || [];
       const attachmentIds = attachments.map((att) => att.id);
 
@@ -141,15 +133,7 @@ patch(Composer.prototype, {
     return super.showComposerAvatar;
   },
 
-  /**
-   * Disable composer while streaming (LLM only)
-   */
-  get isDisabled() {
-    if (this.isLLMThread) {
-      return this.isStreaming || !this.props.composer.text?.trim();
-    }
-
-    // Use original disabled logic for regular mail
-    return super.isDisabled;
+  get isSendButtonDisabled() {
+    return (this.isLLMThread && this.isStreaming) || super.isSendButtonDisabled;
   },
 });

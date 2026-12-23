@@ -1,6 +1,6 @@
 /** @odoo-module **/
 
-import { Component, onMounted, useState } from "@odoo/owl";
+import { Component, onMounted, proxy, t, useProps } from "@odoo/owl";
 import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { RecordPickerDialog } from "./llm_record_picker_dialog";
 import { _t } from "@web/core/l10n/translation";
@@ -19,12 +19,10 @@ import { useService } from "@web/core/utils/hooks";
 export class LLMRelatedRecord extends Component {
   static template = "llm_thread.LLMRelatedRecord";
   static components = {};
-  static props = {
-    thread: Object,
-  };
 
   setup() {
-    this.state = useState({
+    this.props = useProps({ thread: t.object() });
+    this.state = proxy({
       relatedRecordDisplayName: "",
       isLoading: false,
     });
@@ -34,7 +32,7 @@ export class LLMRelatedRecord extends Component {
     this.action = useService("action");
     this.dialog = useService("dialog");
     this.ui = useService("ui");
-    this.llmStore = useState(useService("llm.store"));
+    this.llmStore = useService("llm.store");
 
     // Load display name on mount
     onMounted(() => this.loadRelatedRecordDisplayName());
@@ -99,29 +97,29 @@ export class LLMRelatedRecord extends Component {
    */
   getRecordIcon() {
     if (!this.props.thread.res_model) {
-      return "fa-file-o";
+      return "description";
     }
 
     // Common model icons mapping (from 16.0)
     const iconMap = {
-      "res.partner": "fa-user",
-      "res.users": "fa-user",
-      "sale.order": "fa-shopping-cart",
-      "purchase.order": "fa-shopping-bag",
-      "account.move": "fa-file-text-o",
-      "project.project": "fa-folder-open",
-      "project.task": "fa-check-square-o",
-      "helpdesk.ticket": "fa-ticket",
-      "crm.lead": "fa-bullseye",
-      "hr.employee": "fa-user-circle",
-      "product.product": "fa-cube",
-      "product.template": "fa-cubes",
-      "stock.picking": "fa-truck",
-      "mrp.production": "fa-cogs",
-      "maintenance.request": "fa-wrench",
+      "res.partner": "person",
+      "res.users": "person",
+      "sale.order": "shopping_cart",
+      "purchase.order": "shopping_bag",
+      "account.move": "article",
+      "project.project": "folder_open",
+      "project.task": "check_box",
+      "helpdesk.ticket": "confirmation_number",
+      "crm.lead": "my_location",
+      "hr.employee": "account_circle",
+      "product.product": "deployed_code",
+      "product.template": "inventory_2",
+      "stock.picking": "local_shipping",
+      "mrp.production": "settings",
+      "maintenance.request": "build",
     };
 
-    return iconMap[this.props.thread.res_model] || "fa-file-o";
+    return iconMap[this.props.thread.res_model] || "description";
   }
 
   // -------------------------------------------------------------------------

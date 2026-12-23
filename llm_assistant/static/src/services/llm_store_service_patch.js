@@ -77,8 +77,8 @@ patch(llmStoreService, {
             return;
           }
 
-          // Reuse existing fetchData pattern to refresh thread data
-          await activeThread.fetchData([
+          // Refresh thread data
+          await this.refreshThread(activeThread, [
             "assistant_id",
             "provider_id",
             "model_id",

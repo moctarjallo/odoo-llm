@@ -1,6 +1,6 @@
 /** @odoo-module **/
 
-import { Component, useRef, useState } from "@odoo/owl";
+import { Component, proxy, signal, t, useProps } from "@odoo/owl";
 import { Composer } from "@mail/core/common/composer";
 import { LLMThreadHeader } from "../llm_thread_header/llm_thread_header";
 import { Thread } from "@mail/core/common/thread";
@@ -15,23 +15,22 @@ import { useService } from "@web/core/utils/hooks";
 export class LLMChatContainer extends Component {
   static components = { Thread, Composer, LLMThreadHeader };
   static template = "llm_thread.LLMChatContainer";
-  static props = {
-    recordModel: { type: String, optional: true },
-    recordId: { type: Number, optional: true },
-  };
 
   setup() {
-    this.llmStore = useState(useService("llm.store"));
-    this.mailStore = useState(useService("mail.store"));
+    this.props = useProps({
+      recordModel: t.string().optional(),
+      recordId: t.number().optional(),
+    });
+    this.llmStore = useService("llm.store");
+    this.mailStore = useService("mail.store");
     this.action = useService("action");
-    // Wrap with useState to make it reactive.
-    this.ui = useState(useService("ui"));
+    this.ui = useService("ui");
 
     // Reference to the scrollable thread container for proper jump-to-present behavior
-    this.threadScrollableRef = useRef("threadScrollable");
+    this.threadScrollableRef = signal.ref(HTMLElement);
 
     // Sidebar state
-    this.state = useState({
+    this.state = proxy({
       // Desktop: collapse/expand state (default collapsed in chatter mode)
       isSidebarCollapsed: Boolean(
         this.props.recordModel && this.props.recordId
@@ -214,7 +213,7 @@ export class LLMChatContainer extends Component {
       {
         onClose: async () => {
           // Refresh thread data after closing form
-          await this.activeThread.fetchData([
+          await this.llmStore.refreshThread(this.activeThread, [
             "name",
             "provider_id",
             "model_id",
@@ -226,8 +225,3 @@ export class LLMChatContainer extends Component {
     );
   }
 }
-
-// Accept any props (like updateActionState)
-LLMChatContainer.props = {
-  "*": true,
-};

@@ -4,8 +4,10 @@ import {
   Component,
   onMounted,
   onWillUnmount,
+  signal,
+  t,
   useEffect,
-  useRef,
+  useProps,
 } from "@odoo/owl";
 import { registry } from "@web/core/registry";
 import { standardFieldProps } from "@web/views/fields/standard_field_props";
@@ -31,7 +33,11 @@ export function formatJSON(value) {
  */
 export class JsonEditorField extends Component {
   setup() {
-    this.editorRef = useRef("editor");
+    this.props = useProps({
+      ...standardFieldProps,
+      nodeOptions: t.object().optional(),
+    });
+    this.editorRef = signal.ref(HTMLElement);
     this.editor = null;
     // Track if user is currently editing
     this.isDirty = false;
@@ -39,7 +45,7 @@ export class JsonEditorField extends Component {
     onMounted(() => this.initEditor());
     onWillUnmount(() => this.destroyEditor());
 
-    // Update editor when field value changes (similar to useInputField hook)
+    // Re-runs when the record value it reads changes
     useEffect(() => {
       // Get current value from record
       let value = this.props.record.data[this.props.name];
@@ -77,7 +83,7 @@ export class JsonEditorField extends Component {
   }
 
   initEditor() {
-    if (!this.editorRef.el) return;
+    if (!this.editorRef()) return;
 
     // Initialize JSONEditor with options
     const options = {
@@ -116,7 +122,7 @@ export class JsonEditorField extends Component {
     }
 
     // Create editor instance
-    this.editor = new JSONEditor(this.editorRef.el, options);
+    this.editor = new JSONEditor(this.editorRef(), options);
 
     // Set initial value - use record.data like Odoo's standard fields
     let value = this.props.record.data[this.props.name];
@@ -188,10 +194,6 @@ export class JsonEditorField extends Component {
 }
 
 JsonEditorField.template = "web_json_editor.JsonEditorField";
-JsonEditorField.props = {
-  ...standardFieldProps,
-  readonly: { type: Boolean, optional: true },
-};
 
 // Register the field widget (Odoo 18.0 format)
 registry.category("fields").add("json_editor", {

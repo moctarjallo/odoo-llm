@@ -40,7 +40,7 @@ Contact: support@apexive.com
     "data": [
         "views/llm_thread_views.xml",
         "views/menu.xml",
-        'security/ir.access.csv',
+        "security/ir.access.csv",
     ],
     "assets": {
         "web.assets_backend": [
@@ -68,7 +68,6 @@ Contact: support@apexive.com
             "llm_thread/static/src/patches/composer_patch.js",
             "llm_thread/static/src/patches/composer_patch.xml",
             "llm_thread/static/src/patches/thread_patch.js",
-            "llm_thread/static/src/patches/thread_model_patch.js",
             "llm_thread/static/src/patches/chatter_patch.js",
             "llm_thread/static/src/patches/message_patch.js",
             "llm_thread/static/src/patches/message_patch.xml",

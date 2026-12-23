@@ -1,19 +1,17 @@
 /** @odoo-module **/
 
 import { _t } from "@web/core/l10n/translation";
-import { Component, useState } from "@odoo/owl";
+import { Component, proxy, t, useProps } from "@odoo/owl";
 
 /**
  * Component to display LLM tool messages with expandable sections
  */
 export class LLMToolMessage extends Component {
   static template = "llm_thread.LLMToolMessage";
-  static props = {
-    message: { type: Object },
-  };
 
   setup() {
-    this.state = useState({
+    this.props = useProps({ message: t.object() });
+    this.state = proxy({
       showArgs: false,
       showResult: false,
     });
@@ -84,17 +82,17 @@ export class LLMToolMessage extends Component {
   }
 
   /**
-   * Get status icon class
+   * Get status icon name and classes
    */
-  get statusIconClass() {
+  get statusIcon() {
     if (this.isSuccess) {
-      return "fa-check-circle text-success";
+      return { icon: "check_circle", class: "text-success" };
     } else if (this.isError) {
-      return "fa-exclamation-circle text-danger";
+      return { icon: "error", class: "text-danger" };
     } else if (this.status === "executing") {
-      return "fa-spinner fa-spin text-info";
+      return { icon: "progress_activity", class: "oi-spin text-info" };
     }
-    return "fa-clock text-muted";
+    return { icon: "schedule", class: "text-muted" };
   }
 
   /**
