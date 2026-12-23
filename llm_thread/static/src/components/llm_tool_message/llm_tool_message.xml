@@ -6,18 +6,21 @@
             <div
         class="o_llm_tool_result_header d-flex align-items-center mb-2"
       >
-                <i t-attf-class="fa me-2 {{ statusIconClass }}" />
+                <i
+          t-attf-class="oi me-2 {{ this.statusIcon.class }}"
+          t-att-data-icon="this.statusIcon.icon"
+        />
                 <strong class="me-2">
-                    Tool: <t t-out="toolName" />
+                    Tool: <t t-out="this.toolName" />
                 </strong>
                 <span class="text-muted small">
-                    (ID: <t t-out="toolCallId" />)
+                    (ID: <t t-out="this.toolCallId" />)
                 </span>
                 <span
-          t-if="status !== 'completed' and status !== 'error'"
+          t-if="this.status !== 'completed' and this.status !== 'error'"
           class="badge bg-secondary ms-2"
         >
-                    <t t-out="status" />
+                    <t t-out="this.status" />
                 </span>
             </div>
 
@@ -26,18 +29,22 @@
                 <div class="d-flex align-items-center">
                     <button
             class="btn btn-sm btn-link p-0 text-decoration-none text-muted"
-            t-on-click="toggleArgs"
+            t-on-click="this.toggleArgs"
             type="button"
           >
                         <i
-              t-attf-class="fa me-1 {{ state.showArgs ? 'fa-chevron-down' : 'fa-chevron-right' }}"
+              class="oi me-1"
+              t-att-data-icon="this.state.showArgs ? 'expand_more' : 'chevron_right'"
             />
                         <strong class="small">Arguments</strong>
                     </button>
                 </div>
-                <div t-if="state.showArgs" class="o_llm_tool_result_args mt-2">
+                <div
+          t-if="this.state.showArgs"
+          class="o_llm_tool_result_args mt-2"
+        >
                     <pre class="bg-light p-2 rounded small overflow-auto"><code
-              t-out="argumentsFormatted"
+              t-out="this.argumentsFormatted"
             /></pre>
                 </div>
             </div>
@@ -47,33 +54,34 @@
                 <div class="d-flex align-items-center">
                     <button
             class="btn btn-sm btn-link p-0 text-decoration-none text-muted"
-            t-on-click="toggleResult"
+            t-on-click="this.toggleResult"
             type="button"
           >
                         <i
-              t-attf-class="fa me-1 {{ state.showResult ? 'fa-chevron-down' : 'fa-chevron-right' }}"
+              class="oi me-1"
+              t-att-data-icon="this.state.showResult ? 'expand_more' : 'chevron_right'"
             />
                         <strong class="small">
-                            <t t-if="isError">Error</t>
+                            <t t-if="this.isError">Error</t>
                             <t t-else="">Result</t>
                         </strong>
                     </button>
                 </div>
                 <div
-          t-if="state.showResult"
+          t-if="this.state.showResult"
           class="o_llm_tool_result_content mt-2"
         >
                     <pre
-            t-if="isError"
+            t-if="this.isError"
             class="bg-danger-subtle border border-danger text-danger p-2 rounded small overflow-auto"
           >
-                        <code t-out="resultFormatted" />
+                        <code t-out="this.resultFormatted" />
                     </pre>
                     <pre
             t-else=""
             class="bg-light border p-2 rounded small overflow-auto"
           >
-                        <code t-out="resultFormatted" />
+                        <code t-out="this.resultFormatted" />
                     </pre>
                 </div>
             </div>

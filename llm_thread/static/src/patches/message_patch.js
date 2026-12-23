@@ -51,26 +51,17 @@ patch(Message.prototype, {
     );
   },
 
-  /**
-   * Add LLM-specific CSS classes
-   */
-  get className() {
-    let className = super.className || "";
-
-    if (this.isLLMMessage) {
-      className += " o-llm-message";
-
-      if (this.llmRole) {
-        className += ` o-llm-message-${this.llmRole}`;
-      }
-
-      // Add streaming class for assistant messages that are still being generated
-      if (this.llmRole === "assistant" && this.props.message?.isPending) {
-        className += " o-llm-message-streaming";
-      }
-    }
-
-    return className;
+  get attClass() {
+    const message = this.props.message;
+    return {
+      ...super.attClass,
+      "o-llm-message": this.isLLMMessage,
+      [`o-llm-message-${this.llmRole}`]: Boolean(
+        this.isLLMMessage && this.llmRole
+      ),
+      "o-llm-message-streaming":
+        this.llmRole === "assistant" && Boolean(message?.isPending),
+    };
   },
 });
 

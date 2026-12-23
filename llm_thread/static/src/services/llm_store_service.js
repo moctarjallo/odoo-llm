@@ -1,7 +1,7 @@
 /** @odoo-module **/
 
 import { _t } from "@web/core/l10n/translation";
-import { reactive } from "@odoo/owl";
+import { markRaw, proxy } from "@odoo/owl";
 import { registry } from "@web/core/registry";
 
 /**
@@ -13,7 +13,7 @@ export const llmStoreService = {
 
   start(env, { orm, "mail.store": mailStore, notification }) {
     const ready = Promise.withResolvers();
-    const llmStore = reactive({
+    const llmStore = proxy({
       // NOTE: Threads are now loaded via standard mail.store, no need for separate Map
       // Map<id, LLMModel>
       llmModels: new Map(),
@@ -23,8 +23,8 @@ export const llmStoreService = {
       llmTools: new Map(),
       // Set<threadId> currently streaming
       streamingThreads: new Set(),
-      // Map<threadId, EventSource>
-      eventSources: new Map(),
+      // Map<threadId, EventSource>; raw: an EventSource is not state
+      eventSources: markRaw(new Map()),
       // Resolves when LLM data is loaded
       isReady: ready.promise,
       // Pending AI chat open from client action (bypasses unreliable bus)
@@ -44,7 +44,7 @@ export const llmStoreService = {
 
       get llmThreadList() {
         // Get all LLM threads from mailStore
-        const allThreads = Object.values(mailStore.Thread.records || {});
+        const allThreads = [...mailStore["mail.thread"].records.values()];
         return allThreads
           .filter((thread) => thread.model === "llm.thread")
           .sort(
@@ -55,7 +55,7 @@ export const llmStoreService = {
       // LLM-specific methods
       async ensureThreadLoaded(threadId) {
         // Check if thread already exists in mailStore
-        const thread = mailStore.Thread.get({
+        const thread = mailStore["mail.thread"].get({
           model: "llm.thread",
           id: threadId,
         });
@@ -152,10 +152,12 @@ export const llmStoreService = {
             );
 
             // Get the created message and add it to the thread's messages collection
-            const createdMessage = mailStore["mail.message"].get(data.message.id);
+            const createdMessage = mailStore["mail.message"].get(
+              data.message.id
+            );
 
             // Add message to the correct thread's messages collection (not the active thread)
-            const createThread = mailStore.Thread.get({
+            const createThread = mailStore["mail.thread"].get({
               model: "llm.thread",
               id: threadId,
             });
@@ -257,6 +259,15 @@ export const llmStoreService = {
 
         tools.forEach((tool) => {
           this.llmTools.set(tool.id, tool);
+        });
+      },
+
+      // Odoo 20 dropped Thread.fetchThreadData; this is the call it made.
+      async refreshThread(thread, fields = []) {
+        await mailStore.fetchStoreData("mail.thread", {
+          thread_model: thread.model,
+          thread_id: thread.id,
+          request_list: fields,
         });
       },
 
@@ -364,7 +375,7 @@ export const llmStoreService = {
           });
 
           // Update the thread object in mailStore for immediate reactivity
-          const thread = mailStore.Thread.get({
+          const thread = mailStore["mail.thread"].get({
             model: "llm.thread",
             id: threadId,
           });
@@ -402,7 +413,7 @@ export const llmStoreService = {
           });
 
           // Update the thread object in mailStore for immediate reactivity
-          const thread = mailStore.Thread.get({
+          const thread = mailStore["mail.thread"].get({
             model: "llm.thread",
             id: threadId,
           });

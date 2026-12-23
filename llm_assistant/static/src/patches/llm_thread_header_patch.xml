@@ -12,25 +12,27 @@
       position="after"
     >
             <!-- Assistant Dropdown -->
-            <Dropdown t-if="availableAssistants.length > 0 or currentAssistant">
+            <Dropdown
+        t-if="this.availableAssistants.length &gt; 0 or this.currentAssistant"
+      >
                 <button
           class="btn btn-sm btn-outline-secondary dropdown-toggle"
         >
-                    <i class="fa fa-user me-1" />
+                    <i class="oi me-1" data-icon="person" />
                     <span
-            t-if="currentAssistant"
-            t-out="currentAssistant.name"
+            t-if="this.currentAssistant"
+            t-out="this.currentAssistant.name"
           />
                     <span t-else="">No Assistant</span>
                 </button>
                 <t t-set-slot="content">
                     <!-- Clear Assistant Option -->
-                    <t t-if="currentAssistant">
+                    <t t-if="this.currentAssistant">
                         <DropdownItem
               onSelected="() => this.clearAssistant()"
               class="'text-danger'"
             >
-                            <i class="fa fa-times me-2" />
+                            <i class="oi me-2" data-icon="close" />
                             Clear Assistant
                         </DropdownItem>
                         <div class="dropdown-divider" />
@@ -38,7 +40,7 @@
 
                     <!-- Available Assistants -->
                     <t
-            t-foreach="availableAssistants"
+            t-foreach="this.availableAssistants"
             t-as="assistant"
             t-key="assistant.id"
           >
@@ -47,8 +49,9 @@
             >
                             <div class="d-flex align-items-center">
                                 <i
-                  t-if="currentAssistant?.id === assistant.id"
-                  class="fa fa-check me-2 text-success"
+                  t-if="this.currentAssistant?.id === assistant.id"
+                  class="oi me-2 text-success"
+                  data-icon="check"
                 />
                                 <span t-out="assistant.name" />
                             </div>
@@ -57,7 +60,7 @@
 
                     <!-- No Assistants Available -->
                     <div
-            t-if="availableAssistants.length === 0"
+            t-if="this.availableAssistants.length === 0"
             class="dropdown-item-text text-muted"
           >
                         No assistants available

@@ -1,6 +1,6 @@
 /** @odoo-module **/
 
-import { Component, onMounted, useState } from "@odoo/owl";
+import { Component, onMounted, proxy, t, useProps } from "@odoo/owl";
 import { Dialog } from "@web/core/dialog/dialog";
 import { useService } from "@web/core/utils/hooks";
 
@@ -14,13 +14,10 @@ import { useService } from "@web/core/utils/hooks";
 export class RecordPickerDialog extends Component {
   static template = "llm_thread.RecordPickerDialog";
   static components = { Dialog };
-  static props = {
-    close: Function,
-    onConfirm: Function,
-  };
 
   setup() {
-    this.state = useState({
+    this.props = useProps({ close: t.function(), onConfirm: t.function() });
+    this.state = proxy({
       availableModels: [],
       selectedModel: "",
       searchQuery: "",

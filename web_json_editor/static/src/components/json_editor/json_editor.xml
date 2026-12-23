@@ -3,8 +3,8 @@
     <t t-name="web_json_editor.JsonEditorComponent" owl="1">
         <div class="o_json_editor_component">
             <div
-        t-ref="editor"
-        t-attf-style="height: {{props.height}}; width: 100%;"
+        t-ref="this.editorRef"
+        t-attf-style="height: {{this.props.height}}; width: 100%;"
       />
         </div>
     </t>

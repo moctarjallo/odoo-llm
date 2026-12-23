@@ -78,7 +78,7 @@ patch(llmStoreService, {
           }
 
           // Refresh thread data
-          await activeThread.fetchThreadData([
+          await this.refreshThread(activeThread, [
             "assistant_id",
             "provider_id",
             "model_id",

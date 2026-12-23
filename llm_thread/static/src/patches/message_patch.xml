@@ -12,18 +12,18 @@
       position="inside"
     >
             <!-- Tool Message Display -->
-            <t t-if="isToolMessage">
-                <LLMToolMessage message="message" />
+            <t t-if="this.isToolMessage">
+                <LLMToolMessage message="this.message" />
             </t>
 
             <!-- Assistant Message with Tool Calls -->
-            <t t-if="hasToolCalls">
+            <t t-if="this.hasToolCalls">
                 <div
           class="o_llm_tool_calls mt-2 small text-muted border-top pt-2"
         >
                     <strong class="me-2">Tools Requested:</strong>
                     <t
-            t-foreach="message.body_json.tool_calls"
+            t-foreach="this.message.body_json.tool_calls"
             t-as="toolCall"
             t-key="toolCall.id"
           >
@@ -31,7 +31,11 @@
               class="badge bg-light text-dark border me-1 mb-1"
               t-att-title="'ID: ' + toolCall.id"
             >
-                            <i class="fa fa-cog me-1" aria-hidden="true" />
+                            <i
+                class="oi me-1"
+                data-icon="settings"
+                aria-hidden="true"
+              />
                             <t
                 t-out="toolCall.function and toolCall.function.name or 'Unknown Tool'"
               />

@@ -1,7 +1,7 @@
 /** @odoo-module **/
 
 import { _t } from "@web/core/l10n/translation";
-import { Component, useRef, useState } from "@odoo/owl";
+import { Component, proxy, signal, t, useProps } from "@odoo/owl";
 import { Dropdown } from "@web/core/dropdown/dropdown";
 import { DropdownItem } from "@web/core/dropdown/dropdown_item";
 import { LLMRelatedRecord } from "../llm_related_record/llm_related_record";
@@ -16,13 +16,14 @@ export class LLMThreadHeader extends Component {
   static components = { Dropdown, DropdownItem, LLMRelatedRecord };
 
   setup() {
-    this.llmStore = useState(useService("llm.store"));
-    this.mailStore = useState(useService("mail.store"));
+    this.props = useProps({ thread: t.object().optional() });
+    this.llmStore = useService("llm.store");
+    this.mailStore = useService("mail.store");
     this.orm = useService("orm");
     this.notification = useService("notification");
 
     // Local state
-    this.state = useState({
+    this.state = proxy({
       isEditingName: false,
       pendingName: "",
       modelSearchQuery: "",
@@ -30,7 +31,7 @@ export class LLMThreadHeader extends Component {
     });
 
     // Refs
-    this.nameInputRef = useRef("nameInput");
+    this.nameInputRef = signal.ref(HTMLInputElement);
   }
 
   /**
@@ -153,9 +154,10 @@ export class LLMThreadHeader extends Component {
 
     // Focus input after render
     setTimeout(() => {
-      if (this.nameInputRef.el) {
-        this.nameInputRef.el.focus();
-        this.nameInputRef.el.select();
+      const input = this.nameInputRef();
+      if (input) {
+        input.focus();
+        input.select();
       }
     }, 0);
   }
@@ -180,7 +182,7 @@ export class LLMThreadHeader extends Component {
       });
 
       // Reload thread data
-      await this.activeThread.fetchThreadData(["name"]);
+      await this.llmStore.refreshThread(this.activeThread, ["name"]);
 
       this.state.isEditingName = false;
       this.state.pendingName = "";
@@ -249,7 +251,10 @@ export class LLMThreadHeader extends Component {
       await this.orm.write("llm.thread", [this.activeThread.id], updateData);
 
       // Reload thread data
-      await this.activeThread.fetchThreadData(["provider_id", "model_id"]);
+      await this.llmStore.refreshThread(this.activeThread, [
+        "provider_id",
+        "model_id",
+      ]);
     } catch (error) {
       this.notification.add(
         _t("Could not change the AI provider. Please try again."),
@@ -281,7 +286,7 @@ export class LLMThreadHeader extends Component {
       });
 
       // Reload thread data
-      await this.activeThread.fetchThreadData(["model_id"]);
+      await this.llmStore.refreshThread(this.activeThread, ["model_id"]);
 
       // Clear search
       this.state.modelSearchQuery = "";
@@ -324,8 +329,8 @@ export class LLMThreadHeader extends Component {
       this.state.isLoadingUpdate = true;
 
       // Get current tool IDs from the active thread
-      const currentToolIds = (this.activeThread.tool_ids || []).map((t) =>
-        typeof t === "object" ? t.id : t
+      const currentToolIds = (this.activeThread.tool_ids || []).map((item) =>
+        typeof item === "object" ? item.id : item
       );
 
       const newToolIds = currentToolIds.includes(tool.id)
@@ -341,7 +346,7 @@ export class LLMThreadHeader extends Component {
       this.activeThread.tool_ids = newToolIds;
 
       // Reload thread data
-      await this.activeThread.fetchThreadData(["tool_ids"]);
+      await this.llmStore.refreshThread(this.activeThread, ["tool_ids"]);
     } catch (error) {
       this.notification.add(
         _t("Could not update the enabled tools. Please try again."),
@@ -364,13 +369,9 @@ export class LLMThreadHeader extends Component {
     if (!this.hasActiveThread) return false;
 
     // Check if tool is in the current thread's tool_ids
-    const toolIds = (this.activeThread.tool_ids || []).map((t) =>
-      typeof t === "object" ? t.id : t
+    const toolIds = (this.activeThread.tool_ids || []).map((item) =>
+      typeof item === "object" ? item.id : item
     );
     return toolIds.includes(tool.id);
   }
 }
-
-LLMThreadHeader.props = {
-  thread: { type: Object, optional: true },
-};
