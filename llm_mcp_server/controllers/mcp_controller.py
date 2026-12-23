@@ -40,7 +40,8 @@ def requires_bearer_auth(handler_func):
     def wrapper(self, *args, **kwargs):
         # Clean up the public uid and use built-in _auth_method_bearer
         request.update_env(user=False)
-        request.env["ir.http"]._auth_method_bearer()
+        # Odoo 20 reads the route's bearer scope; MCP keys are RPC keys.
+        request.env["ir.http"]._auth_method_bearer({"auth": "bearer", "bearer_scope": "rpc"})
 
         # Authentication succeeded - proceed with handler
         return handler_func(self, *args, **kwargs)

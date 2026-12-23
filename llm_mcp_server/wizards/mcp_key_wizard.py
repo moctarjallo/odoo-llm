@@ -21,7 +21,7 @@ class APIKeyDescriptionMCP(models.TransientModel):
 
         description = self.sudo()
         k = self.env["res.users.apikeys"]._generate(
-            None, description.name, self.expiration_date
+            description.scope, description.name, self.expiration_date
         )
         description.unlink()
 
