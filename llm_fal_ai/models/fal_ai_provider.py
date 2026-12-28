@@ -143,6 +143,40 @@ class LLMProvider(models.Model):
             _logger.error(f"Error in FAL AI generate: {e}")
             raise UserError(_(f"FAL AI generation failed: {str(e)}")) from e
 
+    def fal_ai_queue_generation(self, input_data, model=None):
+        """Submit to fal's queue and return its request id at once."""
+        self.ensure_one()
+        input_data = (
+            json.loads(input_data) if isinstance(input_data, str) else input_data
+        )
+        input_data = self._fal_ai_resolve_inputs(input_data, model)
+        self._fal_ai_validate_inputs(input_data, model)
+        try:
+            handle = self.fal_ai_get_client().submit(model.name, arguments=input_data)
+        except Exception as e:
+            raise UserError(_("FAL AI generation failed: %s", e)) from e
+        return handle.request_id
+
+    def fal_ai_queued_generation_result(self, request_id, model=None):
+        """None while fal is still on it, else (output_data, urls); raises when it failed."""
+        self.ensure_one()
+        client = self.fal_ai_get_client()
+        status = client.status(model.name, request_id)
+        if not isinstance(status, fal_client.Completed):
+            return None
+        if status.error:
+            raise UserError(_("FAL AI generation failed: %s", status.error))
+        try:
+            result = client.result(model.name, request_id)
+        except Exception as e:
+            raise UserError(_("FAL AI generation failed: %s", e)) from e
+        output_data = {
+            "raw_response": result,
+            "model_name": model.name,
+            "provider": "fal_ai",
+        }
+        return output_data, self._fal_ai_extract_urls_with_metadata(result)
+
     def _fal_ai_generate_sync(self, client, model_name, input_data):
         """Generate content synchronously"""
         _logger.info(f"FAL.AI SYNC GENERATION - Model: {model_name}")

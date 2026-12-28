@@ -30,11 +30,22 @@ class LLMToolGenerate(models.Model):
         if not model.exists():
             raise UserError(f"Model with ID {model_id} not found")
 
-        # Use model's generate method - returns tuple (output_data, urls)
-        output_data, urls = model.generate(inputs)
-
-        # Get the existing tool message from context
         tool_message = self.env.context.get("message")
+        output = self.env.context.get("generation_output")
+        if (
+            output is None
+            and tool_message
+            and self.env.context.get("generation_queue")
+            and model.provider_id.can_queue_generation()
+        ):
+            # The caller cannot wait minutes (a reply job): the result is replayed later.
+            request = self.env["llm.generation.request"].sudo()._queue(
+                self, tool_message, model, inputs
+            )
+            return request._pending_result()
+
+        # Use model's generate method - returns tuple (output_data, urls)
+        output_data, urls = output if output is not None else model.generate(inputs)
 
         # Use message method to process URLs and create attachments
         markdown_content, attachments = tool_message.process_generation_urls(urls)
