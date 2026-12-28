@@ -139,7 +139,13 @@ class LLMGenerationRequest(models.Model):
 
     def _fail(self, error):
         _logger.warning("Generation request %s failed: %s", self.id, error)
-        result = {
+        result = self._failure_result(error)
+        self._tell(result, "error")
+        self.write({"state": "failed", "error": error, "result": result})
+
+    def _failure_result(self, error):
+        """What the thread is told when the provider failed."""
+        return {
             "success": False,
             "error": "generation_failed",
             "message": (
@@ -147,8 +153,6 @@ class LLMGenerationRequest(models.Model):
                 f"Reason: {error}"
             ),
         }
-        self._tell(result, "error")
-        self.write({"state": "failed", "error": error, "result": result})
 
     def _tell(self, result, status):
         """Put the result on the tool call and tell its thread."""
