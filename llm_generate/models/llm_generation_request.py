@@ -120,10 +120,9 @@ class LLMGenerationRequest(models.Model):
     def _finish(self, output):
         """Replay odoo_generate with the provider's output: every layer records it as usual."""
         message = self.message_id
+        replay = self.with_context(generation_output=tuple(output))
         tool = self.tool_id.with_context(
-            message=message,
-            generation_output=tuple(output),
-            **(self.replay_context or {}),
+            message=message, generation_request=replay, **(self.replay_context or {})
         )
         try:
             with self.env.cr.savepoint():

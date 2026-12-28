@@ -31,21 +31,24 @@ class LLMToolGenerate(models.Model):
             raise UserError(f"Model with ID {model_id} not found")
 
         tool_message = self.env.context.get("message")
-        output = self.env.context.get("generation_output")
+        replay = self._generation_replay()
+        output = replay.env.context.get("generation_output") if replay else None
         if (
-            output is None
+            not replay
             and tool_message
             and self.env.context.get("generation_queue")
             and model.provider_id.can_queue_generation()
         ):
             # The caller cannot wait minutes (a reply job): the result is replayed later.
-            request = self.env["llm.generation.request"].sudo()._queue(
-                self, tool_message, model, inputs
+            request = (
+                self.env["llm.generation.request"]
+                .sudo()
+                ._queue(self, tool_message, model, inputs)
             )
             return request._pending_result()
 
         # Use model's generate method - returns tuple (output_data, urls)
-        output_data, urls = output if output is not None else model.generate(inputs)
+        output_data, urls = output if replay else model.generate(inputs)
 
         # Use message method to process URLs and create attachments
         markdown_content, attachments = tool_message.process_generation_urls(urls)
@@ -58,3 +61,14 @@ class LLMToolGenerate(models.Model):
             ],
             "content_count": len(urls),
         }
+
+    def _generation_replay(self):
+        """The waiting generation being replayed, if this call is its replay. A recordset in
+        the context: an RPC caller cannot pass one, so cannot hand in an output to save."""
+        request = self.env.context.get("generation_request")
+        if (
+            isinstance(request, models.BaseModel)
+            and request._name == "llm.generation.request"
+        ):
+            return request
+        return self.env["llm.generation.request"]

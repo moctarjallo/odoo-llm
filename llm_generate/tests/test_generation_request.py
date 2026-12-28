@@ -116,3 +116,12 @@ class TestGenerationRequest(TransactionCase):
         self.queue.assert_not_called()
         self.assertFalse(result.get("pending"))
         self.assertEqual(len(result["urls"]), 1)
+
+    def test_an_output_in_a_plain_context_is_not_saved(self):
+        """Only a replay carries an output: an RPC caller cannot hand one in."""
+        with patch.object(
+            type(self.model), "generate", autospec=True, return_value=({}, [])
+        ) as generate:
+            result = self._call({"prompt": "Ange"}, generation_output=({}, VIDEO))
+        generate.assert_called_once()
+        self.assertEqual(result["urls"], [])
