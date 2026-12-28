@@ -13,6 +13,12 @@ class TestFalAIProvider(TransactionCase):
             }
         )
 
+    def test_a_changed_key_is_used_at_once(self):
+        """A new key on the provider was ignored until a restart (SMA-51)."""
+        self.assertEqual(self.provider.fal_ai_get_client().key, "test-key")
+        self.provider.api_key = "new-key"
+        self.assertEqual(self.provider.fal_ai_get_client().key, "new-key")
+
     def test_import_model_use_is_the_derived_capability(self):
         self.assertEqual(
             self.provider._determine_model_use("fal-ai/flux/dev", ["image_generation"]),

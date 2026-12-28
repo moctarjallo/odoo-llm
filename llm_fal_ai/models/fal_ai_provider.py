@@ -1,7 +1,6 @@
 import base64
 import json
 import logging
-import os
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -63,9 +62,9 @@ class LLMProvider(models.Model):
                 )
             )
 
-        # fal.ai uses environment variables for the API_KEY, but we can also set it programmatically
-        os.environ.setdefault("FAL_KEY", self.api_key)
-        return fal_client
+        # A client per call, so a key changed on the provider is used at once
+        # (the module-level client reads FAL_KEY once per process).
+        return fal_client.SyncClient(key=self.api_key)
 
     def fal_ai_chat(self, messages, model=None, stream=False, **kwargs):
         """FAL AI doesn't support chat directly"""
