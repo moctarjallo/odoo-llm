@@ -143,3 +143,14 @@ class TestHttpSession(TransactionCase):
             return_value={"content": [], "structuredContent": {"n": 1}},
         ):
             self.assertEqual(self.server._call_tool_text("a", {}), '{"n": 1}')
+
+    def test_new_credentials_reach_every_worker(self):
+        self.server._call_tool_text("a", {})
+        # Another worker signed in again: only the stored version changed.
+        self.env.cr.execute(
+            "UPDATE llm_mcp_client_server SET mcp_credential_version = mcp_credential_version + 1 WHERE id = %s",
+            [self.server.id],
+        )
+        self.server.invalidate_recordset()
+        self.server._call_tool_text("b", {})
+        self.assertEqual(self._initializes(), 2)

@@ -103,9 +103,10 @@ class LLMMcpClientServer(models.Model):
         if "url" in vals or vals.get("auth_type", "oauth") != "oauth":
             # Another server must not receive this one's tokens.
             vals = dict(vals, **dict.fromkeys(OAUTH_FIELDS, False))
+        result = super().write(vals)
         if {"url", "auth_type", "token"} & set(vals):
             self._mcp_forget_session()
-        return super().write(vals)
+        return result
 
     # ── Discovery ─────────────────────────────────────────────────────────────
 
@@ -218,6 +219,7 @@ class LLMMcpClientServer(models.Model):
                 "oauth_refresh_token": False,
                 "oauth_expires_at": False,
             }
+            self._mcp_forget_session()
         # The endpoints are pinned now: the exchange and refreshes go nowhere else.
         super(LLMMcpClientServer, server).write(
             {
@@ -283,6 +285,7 @@ class LLMMcpClientServer(models.Model):
             )
         )
         self._oauth_clear_pending(sync_status="ok", sync_error=False)
+        self._mcp_forget_session()
 
     def _oauth_clear_pending(self, **values):
         super(LLMMcpClientServer, self.sudo()).write(

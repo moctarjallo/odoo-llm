@@ -128,6 +128,10 @@ class LLMMcpClientServer(models.Model):
 
     # ── Sync metadata ─────────────────────────────────────────────────────────
 
+    # Raised whenever the credentials change: open sessions are keyed on it.
+    mcp_credential_version = fields.Integer(
+        groups="base.group_system", copy=False, default=0
+    )
     last_sync_date = fields.Datetime(string="Last Synced", readonly=True)
     sync_status = fields.Selection(
         [("never", "Never Synced"), ("ok", "OK"), ("error", "Error")],
@@ -314,11 +318,19 @@ class LLMMcpClientServer(models.Model):
         return self._extract_jsonrpc_result(data)
 
     def _mcp_session_key(self):
-        return (self.env.cr.dbname, self.id, self.url)
+        # The version changes with the credentials, in every worker.
+        return (
+            self.env.cr.dbname,
+            self.id,
+            self.url,
+            self.sudo().mcp_credential_version,
+        )
 
     def _mcp_forget_session(self):
+        """New credentials: no worker reuses a session opened with the old ones."""
         for server in self:
             _sessions.pop(server._mcp_session_key(), None)
+            server.sudo().mcp_credential_version += 1
 
     def _mcp_open_session(self, renew=False):
         """Self carrying the server's session id, reused for SESSION_SECONDS."""
