@@ -82,7 +82,7 @@ class LLMTool(models.Model):
             kwargs,
         )
 
-        return self.mcp_server_id.call_tool(self.mcp_tool_name, kwargs)
+        return self.mcp_server_id._call_tool_text(self.mcp_tool_name, kwargs)
 
     # ── Override execute() to support mcp_client without a Python method ──────
 

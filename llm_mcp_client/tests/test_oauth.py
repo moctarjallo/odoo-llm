@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from odoo import fields
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests.common import TransactionCase, tagged
 
 MCP = "https://mcp.example.test/mcp"
@@ -108,14 +108,22 @@ class TestMcpOAuth(TransactionCase):
         self.addCleanup(patch.stopall)
         patch("requests.get", side_effect=self.fake.get).start()
         patch("requests.post", side_effect=self.fake.post).start()
-        self.server = self.env["llm.mcp.client.server"].create(
+        # The fake hosts resolve to a public address.
+        patch(
+            "socket.getaddrinfo",
+            return_value=[(None, None, None, None, ("93.184.216.34", 0))],
+        ).start()
+        self.Server = self.env["llm.mcp.client.server"]
+        self.server = self.Server.create(
             {"name": "OpenArt", "transport": "http", "url": MCP, "auth_type": "oauth"}
         )
 
     def _sign_in(self):
         action = self.server.action_oauth_connect()
         query = parse_qs(urlsplit(action["url"]).query)
-        self.server._oauth_finish("code-1")
+        self.Server._oauth_pending_for(query["state"][0], self.env.user)._oauth_finish(
+            "code-1"
+        )
         return query
 
     def test_connect_registers_once_and_asks_with_pkce(self):
@@ -152,17 +160,68 @@ class TestMcpOAuth(TransactionCase):
     def test_a_refused_token_is_refreshed_once_and_retried(self):
         self._sign_in()
         self.server.sudo().oauth_access_token = "revoked"
-        data = self.server.call_tool_data("openart_creation_get", {"historyId": "h-1"})
+        data = self.server._call_tool_data("openart_creation_get", {"historyId": "h-1"})
         self.assertEqual(data["historyId"], "h-1")
 
     def test_a_tool_answers_through_the_session_in_an_event_stream(self):
         self._sign_in()
-        data = self.server.call_tool_data("openart_generate_video", {"model": "m"})
+        data = self.server._call_tool_data("openart_generate_video", {"model": "m"})
         self.assertEqual(data, {"historyId": "h-1", "session": "session-9"})
         self.assertEqual(
-            self.server.call_tool("openart_generate_video", {}), '{"historyId": "h-1"}'
+            self.server._call_tool_text("openart_generate_video", {}),
+            '{"historyId": "h-1"}',
         )
 
     def test_without_sign_in_it_says_to_connect(self):
         with self.assertRaisesRegex(UserError, "not signed in"):
-            self.server.call_tool_data("openart_creation_get", {"historyId": "h-1"})
+            self.server._call_tool_data("openart_creation_get", {"historyId": "h-1"})
+
+    def test_only_the_user_who_started_can_finish_and_only_soon(self):
+        action = self.server.action_oauth_connect()
+        state = parse_qs(urlsplit(action["url"]).query)["state"][0]
+        other = self.env["res.users"].create({"name": "Other", "login": "other-oauth"})
+        self.assertFalse(self.Server._oauth_pending_for(state, other))
+        self.server.sudo().oauth_state_expires_at = fields.Datetime.now() - timedelta(
+            seconds=1
+        )
+        self.assertFalse(self.Server._oauth_pending_for(state, self.env.user))
+
+    def test_a_private_or_plain_http_address_is_refused(self):
+        with (
+            patch(
+                "socket.getaddrinfo",
+                return_value=[(None, None, None, None, ("10.0.0.5", 0))],
+            ),
+            self.assertRaisesRegex(UserError, "private network"),
+        ):
+            self.server.action_oauth_connect()
+        self.server.url = "http://mcp.example.test/mcp"
+        with self.assertRaisesRegex(UserError, "non-https"):
+            self.server.action_oauth_connect()
+
+    def test_a_new_address_forgets_the_tokens(self):
+        self._sign_in()
+        self.server.url = "https://other.example.test/mcp"
+        self.assertFalse(self.server.oauth_connected)
+        self.assertFalse(self.server.sudo().oauth_token_endpoint)
+
+    def test_refreshes_go_only_to_the_pinned_endpoint(self):
+        self._sign_in()
+        self.fake.posts.clear()
+        self.server.sudo().oauth_expires_at = fields.Datetime.now()
+        with patch.object(
+            FakeServer, "get", side_effect=AssertionError("no discovery on refresh")
+        ):
+            self.server._oauth_access_token()
+        self.assertEqual([p[0] for p in self.fake.posts], [f"{ISSUER}/token"])
+
+    def test_a_user_without_write_access_cannot_connect(self):
+        user = self.env["res.users"].create(
+            {
+                "name": "Staff",
+                "login": "staff-oauth",
+                "groups_id": [(6, 0, [self.env.ref("base.group_user").id])],
+            }
+        )
+        with self.assertRaises(AccessError):
+            self.server.with_user(user).action_oauth_connect()

@@ -3,8 +3,10 @@ registration, PKCE, refresh. One server-side sign-in; tokens never reach prompts
 
 import base64
 import hashlib
+import ipaddress
 import logging
 import secrets
+import socket
 from datetime import timedelta
 from urllib.parse import urlencode, urlsplit
 
@@ -17,6 +19,44 @@ _logger = logging.getLogger(__name__)
 
 CALLBACK_PATH = "/llm_mcp_client/oauth/callback"
 REFRESH_MARGIN = timedelta(seconds=60)
+SIGN_IN_LIFETIME = timedelta(minutes=10)
+OAUTH_FIELDS = (
+    "oauth_client_id",
+    "oauth_issuer",
+    "oauth_token_endpoint",
+    "oauth_resource",
+    "oauth_access_token",
+    "oauth_refresh_token",
+    "oauth_expires_at",
+    "oauth_state",
+    "oauth_state_uid",
+    "oauth_state_expires_at",
+    "oauth_code_verifier",
+)
+
+
+def _public_https(url):
+    """A remote address we may call: https, and not a private, loopback or link-local host."""
+    parts = urlsplit(url or "")
+    if parts.scheme != "https" or not parts.hostname:
+        raise UserError(_("Refusing a non-https OAuth address: %s", url))
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo(parts.hostname, None)}
+    except OSError as e:
+        raise UserError(_("Cannot resolve %s", parts.hostname)) from e
+    for address in addresses:
+        ip = ipaddress.ip_address(address.split("%")[0])
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+        ):
+            raise UserError(
+                _("Refusing an OAuth address on a private network: %s", url)
+            )
+    return url
 
 
 class LLMMcpClientServer(models.Model):
@@ -26,10 +66,17 @@ class LLMMcpClientServer(models.Model):
         selection_add=[("oauth", "OAuth (sign in)")], ondelete={"oauth": "set default"}
     )
     oauth_client_id = fields.Char(groups="base.group_system", copy=False)
+    oauth_issuer = fields.Char(groups="base.group_system", copy=False)
+    oauth_token_endpoint = fields.Char(groups="base.group_system", copy=False)
+    oauth_resource = fields.Char(groups="base.group_system", copy=False)
     oauth_access_token = fields.Char(groups="base.group_system", copy=False)
     oauth_refresh_token = fields.Char(groups="base.group_system", copy=False)
     oauth_expires_at = fields.Datetime(groups="base.group_system", copy=False)
     oauth_state = fields.Char(groups="base.group_system", copy=False)
+    oauth_state_uid = fields.Many2one(
+        "res.users", groups="base.group_system", copy=False
+    )
+    oauth_state_expires_at = fields.Datetime(groups="base.group_system", copy=False)
     oauth_code_verifier = fields.Char(groups="base.group_system", copy=False)
     oauth_connected = fields.Boolean(compute="_compute_oauth_connected")
 
@@ -39,31 +86,56 @@ class LLMMcpClientServer(models.Model):
                 server.sudo().oauth_refresh_token or server.sudo().oauth_access_token
             )
 
+    def write(self, vals):
+        if "url" in vals or vals.get("auth_type", "oauth") != "oauth":
+            # Another server must not receive this one's tokens.
+            vals = dict(vals, **dict.fromkeys(OAUTH_FIELDS, False))
+        return super().write(vals)
+
     # ── Discovery ─────────────────────────────────────────────────────────────
 
-    def _oauth_metadata(self):
+    def _oauth_discover(self):
         """The authorization server's metadata, found from the MCP endpoint's resource metadata."""
         self.ensure_one()
-        parts = urlsplit(self.url)
+        parts = urlsplit(_public_https(self.url))
         origin = f"{parts.scheme}://{parts.netloc}"
         resource = {}
         for path in (
             f"/.well-known/oauth-protected-resource{parts.path}",
             "/.well-known/oauth-protected-resource",
         ):
-            answer = requests.get(origin + path, timeout=15)
+            answer = requests.get(origin + path, timeout=15, allow_redirects=False)
             if answer.ok:
                 resource = answer.json()
                 break
-        issuer = (resource.get("authorization_servers") or [origin])[0].rstrip("/")
+        issuer = _public_https(
+            (resource.get("authorization_servers") or [origin])[0].rstrip("/")
+        )
         answer = requests.get(
-            f"{issuer}/.well-known/oauth-authorization-server", timeout=15
+            f"{issuer}/.well-known/oauth-authorization-server",
+            timeout=15,
+            allow_redirects=False,
         )
         if not answer.ok:
             raise UserError(
-                _("'%s' publishes no OAuth authorization server.") % self.name
+                _("'%s' publishes no OAuth authorization server.", self.name)
             )
         metadata = answer.json()
+        if metadata.get("issuer", issuer).rstrip("/") != issuer:
+            raise UserError(
+                _(
+                    "'%s' names an authorization server that does not answer for itself.",
+                    self.name,
+                )
+            )
+        for key in (
+            "authorization_endpoint",
+            "token_endpoint",
+            "registration_endpoint",
+        ):
+            if metadata.get(key):
+                _public_https(metadata[key])
+        metadata["issuer"] = issuer
         metadata["_resource"] = resource.get("resource") or self.url
         metadata["_scope"] = " ".join(
             resource.get("scopes_supported") or metadata.get("scopes_supported") or []
@@ -81,17 +153,19 @@ class LLMMcpClientServer(models.Model):
     def action_oauth_connect(self):
         """Open the server's sign-in page; the callback stores the tokens."""
         self.ensure_one()
+        self.check_access("write")
         server = self.sudo()
-        metadata = self._oauth_metadata()
+        metadata = self._oauth_discover()
         redirect_uri = self._oauth_redirect_uri()
-        if not server.oauth_client_id:
+        if not server.oauth_client_id or server.oauth_issuer != metadata["issuer"]:
             if not metadata.get("registration_endpoint"):
                 raise UserError(
-                    _("'%s' does not let clients register themselves.") % self.name
+                    _("'%s' does not let clients register themselves.", self.name)
                 )
             answer = requests.post(
                 metadata["registration_endpoint"],
                 timeout=15,
+                allow_redirects=False,
                 json={
                     "client_name": f"Odoo ({self.env.company.name})",
                     "redirect_uris": [redirect_uri],
@@ -104,15 +178,26 @@ class LLMMcpClientServer(models.Model):
             if not answer.ok:
                 raise UserError(
                     _(
-                        "Registering with '%(name)s' failed: %(err)s",
+                        "Registering with '%(name)s' failed (HTTP %(code)s).",
                         name=self.name,
-                        err=answer.text[:300],
+                        code=answer.status_code,
                     )
                 )
             server.oauth_client_id = answer.json()["client_id"]
         verifier = secrets.token_urlsafe(64)
         state = secrets.token_urlsafe(32)
-        server.write({"oauth_code_verifier": verifier, "oauth_state": state})
+        # The endpoints are pinned now: the exchange and refreshes go nowhere else.
+        super(LLMMcpClientServer, server).write(
+            {
+                "oauth_issuer": metadata["issuer"],
+                "oauth_token_endpoint": metadata["token_endpoint"],
+                "oauth_resource": metadata["_resource"],
+                "oauth_code_verifier": verifier,
+                "oauth_state": state,
+                "oauth_state_uid": self.env.uid,
+                "oauth_state_expires_at": fields.Datetime.now() + SIGN_IN_LIFETIME,
+            }
+        )
         challenge = (
             base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
             .rstrip(b"=")
@@ -135,35 +220,51 @@ class LLMMcpClientServer(models.Model):
             "target": "self",
         }
 
+    def _oauth_pending_for(self, state, user):
+        """The server whose sign-in this user started with this state, still fresh."""
+        if not state:
+            return self.browse()
+        server = self.sudo().search([("oauth_state", "=", state)], limit=1)
+        if (
+            not server
+            or server.oauth_state_uid != user
+            or server.oauth_state_expires_at < fields.Datetime.now()
+        ):
+            return self.browse()
+        return server
+
     def _oauth_finish(self, code):
         """The callback's half: trade the code for tokens."""
         self.ensure_one()
         server = self.sudo()
-        metadata = self._oauth_metadata()
         server._oauth_store(
             self._oauth_token_request(
-                metadata,
                 {
                     "grant_type": "authorization_code",
                     "code": code,
                     "redirect_uri": self._oauth_redirect_uri(),
                     "client_id": server.oauth_client_id,
                     "code_verifier": server.oauth_code_verifier,
-                    "resource": metadata["_resource"],
-                },
+                    "resource": server.oauth_resource,
+                }
             )
         )
-        server.write(
-            {
-                "oauth_state": False,
-                "oauth_code_verifier": False,
-                "sync_status": "ok",
-                "sync_error": False,
-            }
+        self._oauth_clear_pending(sync_status="ok", sync_error=False)
+
+    def _oauth_clear_pending(self, **values):
+        super(LLMMcpClientServer, self.sudo()).write(
+            dict(
+                values,
+                oauth_state=False,
+                oauth_state_uid=False,
+                oauth_state_expires_at=False,
+                oauth_code_verifier=False,
+            )
         )
 
     def action_oauth_disconnect(self):
-        self.sudo().write(
+        self.check_access("write")
+        super(LLMMcpClientServer, self.sudo()).write(
             {
                 "oauth_access_token": False,
                 "oauth_refresh_token": False,
@@ -173,14 +274,15 @@ class LLMMcpClientServer(models.Model):
 
     # ── Tokens ────────────────────────────────────────────────────────────────
 
-    def _oauth_token_request(self, metadata, data):
-        answer = requests.post(metadata["token_endpoint"], data=data, timeout=15)
+    def _oauth_token_request(self, data):
+        endpoint = _public_https(self.sudo().oauth_token_endpoint)
+        answer = requests.post(endpoint, data=data, timeout=15, allow_redirects=False)
         if not answer.ok:
             raise UserError(
                 _(
-                    "'%(name)s' refused the sign-in: %(err)s",
+                    "'%(name)s' refused the sign-in (HTTP %(code)s): sign in again.",
                     name=self.name,
-                    err=answer.text[:300],
+                    code=answer.status_code,
                 )
             )
         return answer.json()
@@ -195,7 +297,7 @@ class LLMMcpClientServer(models.Model):
             if expires_in
             else False
         )
-        self.sudo().write(values)
+        super(LLMMcpClientServer, self.sudo()).write(values)
 
     def _oauth_access_token(self, force_refresh=False):
         """A valid access token, refreshed when it is about to expire."""
@@ -207,20 +309,18 @@ class LLMMcpClientServer(models.Model):
         )
         if server.oauth_access_token and not expiring and not force_refresh:
             return server.oauth_access_token
-        if not server.oauth_refresh_token:
+        if not server.oauth_refresh_token or not server.oauth_token_endpoint:
             raise UserError(
-                _("'%s' is not signed in: press Connect on the MCP server.") % self.name
+                _("'%s' is not signed in: press Connect on the MCP server.", self.name)
             )
-        metadata = self._oauth_metadata()
         server._oauth_store(
             self._oauth_token_request(
-                metadata,
                 {
                     "grant_type": "refresh_token",
                     "refresh_token": server.oauth_refresh_token,
                     "client_id": server.oauth_client_id,
-                    "resource": metadata["_resource"],
-                },
+                    "resource": server.oauth_resource,
+                }
             )
         )
         return server.oauth_access_token

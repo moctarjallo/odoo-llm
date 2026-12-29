@@ -624,11 +624,11 @@ class LLMMcpClientServer(models.Model):
             )
         return result, text
 
-    def call_tool(self, tool_name, arguments):
+    def _call_tool_text(self, tool_name, arguments):
         """The tool's answer as text, for an assistant to read."""
         return self._call_tool(tool_name, arguments)[1]
 
-    def call_tool_data(self, tool_name, arguments):
+    def _call_tool_data(self, tool_name, arguments):
         """The tool's structured answer, for code to read."""
         result, text = self._call_tool(tool_name, arguments)
         if isinstance(result.get("structuredContent"), dict):
