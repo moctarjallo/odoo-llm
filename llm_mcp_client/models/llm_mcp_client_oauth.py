@@ -103,6 +103,8 @@ class LLMMcpClientServer(models.Model):
         if "url" in vals or vals.get("auth_type", "oauth") != "oauth":
             # Another server must not receive this one's tokens.
             vals = dict(vals, **dict.fromkeys(OAUTH_FIELDS, False))
+        if {"url", "auth_type", "token"} & set(vals):
+            self._mcp_forget_session()
         return super().write(vals)
 
     # ── Discovery ─────────────────────────────────────────────────────────────
@@ -295,6 +297,7 @@ class LLMMcpClientServer(models.Model):
 
     def action_oauth_disconnect(self):
         self.check_access("write")
+        self._mcp_forget_session()
         super(LLMMcpClientServer, self.sudo()).write(
             {
                 "oauth_access_token": False,

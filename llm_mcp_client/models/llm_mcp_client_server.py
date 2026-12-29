@@ -6,10 +6,12 @@ Supports two transports:
   • stdio  — JSON-RPC over stdin/stdout (local process, e.g. npx @upstash/context7-mcp)
 """
 
+import hashlib
 import json
 import logging
 import re
 import subprocess
+import time
 
 import requests
 
@@ -22,6 +24,10 @@ _logger = logging.getLogger(__name__)
 JSONRPC_VERSION = "2.0"
 MCP_PROTOCOL_VERSION = "2025-06-18"
 DEFAULT_TIMEOUT = 30  # seconds
+MAX_TOOL_PAGES = 50
+SESSION_SECONDS = 600
+# (database, server id, url) → (expires at, Mcp-Session-Id or None for a stateless server)
+_sessions = {}
 
 
 class LLMMcpClientServer(models.Model):
@@ -160,7 +166,8 @@ class LLMMcpClientServer(models.Model):
                 )
             if rec.transport == "stdio" and not rec.command:
                 raise UserError(
-                    _("Server '%s': Command is required for stdio transport.") % rec.name
+                    _("Server '%s': Command is required for stdio transport.")
+                    % rec.name
                 )
 
     # ── JSON-RPC dispatch ─────────────────────────────────────────────────────
@@ -261,10 +268,17 @@ class LLMMcpClientServer(models.Model):
         return headers
 
     def _http_post(self, payload):
-        resp = requests.post(self.url, json=payload, headers=self._build_headers(), timeout=self.timeout)
+        resp = requests.post(
+            self.url, json=payload, headers=self._build_headers(), timeout=self.timeout
+        )
         if resp.status_code == 401 and self.auth_type == "oauth":
             self._oauth_access_token(force_refresh=True)
-            resp = requests.post(self.url, json=payload, headers=self._build_headers(), timeout=self.timeout)
+            resp = requests.post(
+                self.url,
+                json=payload,
+                headers=self._build_headers(),
+                timeout=self.timeout,
+            )
         return resp
 
     def _jsonrpc_call_http(self, method, params=None, req_id=1):
@@ -277,6 +291,9 @@ class LLMMcpClientServer(models.Model):
         }
         try:
             resp = self._http_post(payload)
+            if resp.status_code == 404 and self.env.context.get("mcp_session_id"):
+                # The server dropped our session (MCP spec): start a new one.
+                resp = self._mcp_open_session(renew=True)._http_post(payload)
             resp.raise_for_status()
         except requests.exceptions.Timeout:
             raise UserError(
@@ -285,20 +302,35 @@ class LLMMcpClientServer(models.Model):
             )
         except requests.exceptions.ConnectionError as e:
             raise UserError(
-                _("Cannot reach '%(name)s': %(err)s") % {"name": self.name, "err": str(e)}
+                _("Cannot reach '%(name)s': %(err)s")
+                % {"name": self.name, "err": str(e)}
             )
         except requests.exceptions.HTTPError as e:
             raise UserError(
-                _("HTTP error from '%(name)s': %(err)s") % {"name": self.name, "err": str(e)}
+                _("HTTP error from '%(name)s': %(err)s")
+                % {"name": self.name, "err": str(e)}
             )
         data = self._parse_http_answer(resp, req_id)
         return self._extract_jsonrpc_result(data)
 
-    def _mcp_open_session(self):
-        """Initialize over HTTP and return self carrying the server's session id, if any."""
+    def _mcp_session_key(self):
+        return (self.env.cr.dbname, self.id, self.url)
+
+    def _mcp_forget_session(self):
+        for server in self:
+            _sessions.pop(server._mcp_session_key(), None)
+
+    def _mcp_open_session(self, renew=False):
+        """Self carrying the server's session id, reused for SESSION_SECONDS."""
         self.ensure_one()
+        key = self._mcp_session_key()
+        cached = _sessions.get(key)
+        if cached and cached[0] > time.time() and not renew:
+            return self.with_context(mcp_session_id=cached[1])
         payload = {
-            "jsonrpc": JSONRPC_VERSION, "id": 1, "method": "initialize",
+            "jsonrpc": JSONRPC_VERSION,
+            "id": 1,
+            "method": "initialize",
             "params": {
                 "protocolVersion": MCP_PROTOCOL_VERSION,
                 "clientInfo": {"name": "Odoo LLM MCP Client", "version": "18.0.1.0.0"},
@@ -308,15 +340,29 @@ class LLMMcpClientServer(models.Model):
         try:
             resp = self._http_post(payload)
         except requests.exceptions.RequestException as e:
-            raise UserError(_("Cannot reach '%(name)s': %(err)s") % {"name": self.name, "err": str(e)}) from e
+            raise UserError(
+                _("Cannot reach '%(name)s': %(err)s")
+                % {"name": self.name, "err": str(e)}
+            ) from e
         if not resp.ok:
             # Stateless servers may not implement initialize.
-            _logger.debug("MCP initialize failed for %s: %s", self.name, resp.status_code)
-            return self
-        server = self.with_context(mcp_session_id=resp.headers.get("Mcp-Session-Id"))
+            _logger.debug(
+                "MCP initialize failed for %s: %s", self.name, resp.status_code
+            )
+            return self.with_context(mcp_session_id=None)
+        session_id = resp.headers.get("Mcp-Session-Id")
+        _sessions[key] = (time.time() + SESSION_SECONDS, session_id)
+        server = self.with_context(mcp_session_id=session_id)
         try:
-            requests.post(self.url, json={"jsonrpc": JSONRPC_VERSION, "method": "notifications/initialized"},
-                          headers=server._build_headers(), timeout=self.timeout)
+            requests.post(
+                self.url,
+                json={
+                    "jsonrpc": JSONRPC_VERSION,
+                    "method": "notifications/initialized",
+                },
+                headers=server._build_headers(),
+                timeout=self.timeout,
+            )
         except requests.exceptions.RequestException:
             _logger.debug("MCP initialized notification failed for %s", self.name)
         return server
@@ -350,6 +396,7 @@ class LLMMcpClientServer(models.Model):
         then overlays any KEY=VALUE pairs from env_vars.
         """
         import os
+
         env = os.environ.copy()
         if self.env_vars:
             for line in self.env_vars.splitlines():
@@ -376,12 +423,17 @@ class LLMMcpClientServer(models.Model):
         self.ensure_one()
 
         cmd = [self.command] + (self.args.split() if self.args else [])
-        payload = json.dumps({
-            "jsonrpc": JSONRPC_VERSION,
-            "id": req_id,
-            "method": method,
-            "params": params or {},
-        }) + "\n"
+        payload = (
+            json.dumps(
+                {
+                    "jsonrpc": JSONRPC_VERSION,
+                    "id": req_id,
+                    "method": method,
+                    "params": params or {},
+                }
+            )
+            + "\n"
+        )
 
         _logger.debug("stdio MCP call to %s: %s", self.name, method)
 
@@ -396,8 +448,10 @@ class LLMMcpClientServer(models.Model):
             )
         except FileNotFoundError:
             raise UserError(
-                _("Command not found for '%(name)s': %(cmd)s\n"
-                  "Make sure the executable is installed and on PATH inside the Odoo container.")
+                _(
+                    "Command not found for '%(name)s': %(cmd)s\n"
+                    "Make sure the executable is installed and on PATH inside the Odoo container."
+                )
                 % {"name": self.name, "cmd": self.command}
             )
 
@@ -439,7 +493,11 @@ class LLMMcpClientServer(models.Model):
                 continue
             try:
                 candidate = json.loads(line)
-                if "jsonrpc" in candidate or "result" in candidate or "error" in candidate:
+                if (
+                    "jsonrpc" in candidate
+                    or "result" in candidate
+                    or "error" in candidate
+                ):
                     data = candidate
                     break
             except ValueError:
@@ -447,8 +505,10 @@ class LLMMcpClientServer(models.Model):
 
         if data is None:
             raise UserError(
-                _("No valid JSON-RPC response from stdio server '%(name)s'.\n"
-                  "Raw output: %(out)s")
+                _(
+                    "No valid JSON-RPC response from stdio server '%(name)s'.\n"
+                    "Raw output: %(out)s"
+                )
                 % {"name": self.name, "out": stdout[:300]}
             )
 
@@ -474,19 +534,30 @@ class LLMMcpClientServer(models.Model):
         self.ensure_one()
         try:
             if self.transport == "stdio":
-                results = self._jsonrpc_session_stdio([
-                    ("initialize", {
-                        "protocolVersion": MCP_PROTOCOL_VERSION,
-                        "clientInfo": {"name": "Odoo LLM MCP Client", "version": "18.0.1.0.0"},
-                        "capabilities": {},
-                    }, 1),
-                    ("notifications/initialized", {}, None),
-                    ("ping", {}, 2),
-                ])
+                results = self._jsonrpc_session_stdio(
+                    [
+                        (
+                            "initialize",
+                            {
+                                "protocolVersion": MCP_PROTOCOL_VERSION,
+                                "clientInfo": {
+                                    "name": "Odoo LLM MCP Client",
+                                    "version": "18.0.1.0.0",
+                                },
+                                "capabilities": {},
+                            },
+                            1,
+                        ),
+                        ("notifications/initialized", {}, None),
+                        ("ping", {}, 2),
+                    ]
+                )
                 if 1 not in results:
-                    raise UserError(_("No response to initialize from '%s'.") % self.name)
+                    raise UserError(
+                        _("No response to initialize from '%s'.") % self.name
+                    )
             else:
-                self._mcp_open_session()._jsonrpc_call("ping", req_id=2)
+                self._mcp_open_session(renew=True)._jsonrpc_call("ping", req_id=2)
             self.write({"sync_status": "ok", "sync_error": False})
             return {
                 "type": "ir.actions.client",
@@ -516,11 +587,13 @@ class LLMMcpClientServer(models.Model):
         try:
             tools = self._fetch_tools_list()
             stats = self._upsert_tools(tools)
-            self.write({
-                "last_sync_date": fields.Datetime.now(),
-                "sync_status": "ok",
-                "sync_error": False,
-            })
+            self.write(
+                {
+                    "last_sync_date": fields.Datetime.now(),
+                    "sync_status": "ok",
+                    "sync_error": False,
+                }
+            )
             return {
                 "type": "ir.actions.client",
                 "tag": "display_notification",
@@ -528,7 +601,8 @@ class LLMMcpClientServer(models.Model):
                     "title": _("Sync Complete"),
                     "message": _(
                         "%(created)d created, %(updated)d updated, %(deactivated)d deactivated."
-                    ) % stats,
+                    )
+                    % stats,
                     "type": "success",
                     "sticky": False,
                     "next": {"type": "ir.actions.client", "tag": "reload"},
@@ -536,11 +610,13 @@ class LLMMcpClientServer(models.Model):
             }
         except Exception as e:
             _logger.exception("MCP tool sync failed for %s", self.name)
-            self.write({
-                "last_sync_date": fields.Datetime.now(),
-                "sync_status": "error",
-                "sync_error": str(e),
-            })
+            self.write(
+                {
+                    "last_sync_date": fields.Datetime.now(),
+                    "sync_status": "error",
+                    "sync_error": str(e),
+                }
+            )
             return {
                 "type": "ir.actions.client",
                 "tag": "display_notification",
@@ -568,43 +644,74 @@ class LLMMcpClientServer(models.Model):
 
     # ── MCP protocol helpers ──────────────────────────────────────────────────
 
-    def _fetch_tools_list(self):
-        self.ensure_one()
+    def _fetch_tools_page(self, session, params):
         if self.transport == "stdio":
-            results = self._jsonrpc_session_stdio([
-                ("initialize", {
-                    "protocolVersion": MCP_PROTOCOL_VERSION,
-                    "clientInfo": {"name": "Odoo LLM MCP Client", "version": "18.0.1.0.0"},
-                    "capabilities": {},
-                }, 1),
-                # notifications/initialized has no id (it's a notification)
-                ("notifications/initialized", {}, None),
-                ("tools/list", {}, 3),
-            ])
-            result = results.get(3, {})
-        else:
-            result = self._mcp_open_session()._jsonrpc_call("tools/list", req_id=3)
-
-        tools = result.get("tools", [])
-        if not isinstance(tools, list):
-            raise UserError(
-                _("Unexpected tools/list response from '%(name)s': %(data)s")
-                % {"name": self.name, "data": str(result)[:200]}
+            results = self._jsonrpc_session_stdio(
+                [
+                    (
+                        "initialize",
+                        {
+                            "protocolVersion": MCP_PROTOCOL_VERSION,
+                            "clientInfo": {
+                                "name": "Odoo LLM MCP Client",
+                                "version": "18.0.1.0.0",
+                            },
+                            "capabilities": {},
+                        },
+                        1,
+                    ),
+                    # notifications/initialized has no id (it's a notification)
+                    ("notifications/initialized", {}, None),
+                    ("tools/list", params, 3),
+                ]
             )
-        return tools
+            return results.get(3, {})
+        return session._jsonrpc_call("tools/list", params=params, req_id=3)
+
+    def _fetch_tools_list(self):
+        """Every page of tools/list."""
+        self.ensure_one()
+        session = self if self.transport == "stdio" else self._mcp_open_session()
+        tools, cursor = [], None
+        for _page in range(MAX_TOOL_PAGES):
+            result = self._fetch_tools_page(
+                session, {"cursor": cursor} if cursor else {}
+            )
+            page = result.get("tools", [])
+            if not isinstance(page, list):
+                raise UserError(
+                    _("Unexpected tools/list response from '%(name)s': %(data)s")
+                    % {"name": self.name, "data": str(result)[:200]}
+                )
+            tools += page
+            cursor = result.get("nextCursor")
+            if not cursor:
+                return tools
+        raise UserError(
+            _("'%s' lists more than %d pages of tools.") % (self.name, MAX_TOOL_PAGES)
+        )
 
     def _call_tool(self, tool_name, arguments):
         self.ensure_one()
         if self.transport == "stdio":
-            results = self._jsonrpc_session_stdio([
-                ("initialize", {
-                    "protocolVersion": MCP_PROTOCOL_VERSION,
-                    "clientInfo": {"name": "Odoo LLM MCP Client", "version": "18.0.1.0.0"},
-                    "capabilities": {},
-                }, 1),
-                ("notifications/initialized", {}, None),
-                ("tools/call", {"name": tool_name, "arguments": arguments}, 10),
-            ])
+            results = self._jsonrpc_session_stdio(
+                [
+                    (
+                        "initialize",
+                        {
+                            "protocolVersion": MCP_PROTOCOL_VERSION,
+                            "clientInfo": {
+                                "name": "Odoo LLM MCP Client",
+                                "version": "18.0.1.0.0",
+                            },
+                            "capabilities": {},
+                        },
+                        1,
+                    ),
+                    ("notifications/initialized", {}, None),
+                    ("tools/call", {"name": tool_name, "arguments": arguments}, 10),
+                ]
+            )
             result = results.get(10, {})
         else:
             result = self._mcp_open_session()._jsonrpc_call(
@@ -613,16 +720,36 @@ class LLMMcpClientServer(models.Model):
                 req_id=10,
             )
         text = "\n".join(
-            block.get("text", "")
-            for block in result.get("content", [])
-            if block.get("type") == "text"
+            filter(
+                None, (self._content_text(block) for block in result.get("content", []))
+            )
         )
+        if not text and isinstance(result.get("structuredContent"), dict):
+            text = json.dumps(result["structuredContent"])
         if result.get("isError", False):
             raise UserError(
-                _("Remote MCP tool '%(tool)s' on '%(server)s' returned an error: %(msg)s")
+                _(
+                    "Remote MCP tool '%(tool)s' on '%(server)s' returned an error: %(msg)s"
+                )
                 % {"tool": tool_name, "server": self.name, "msg": text}
             )
         return result, text
+
+    @staticmethod
+    def _content_text(block):
+        """A content block as text: media and resources are described, not dropped."""
+        kind = block.get("type")
+        if kind == "text":
+            return block.get("text", "")
+        if kind in ("image", "audio"):
+            size = len(block.get("data") or "") * 3 // 4
+            return f"[{kind} {block.get('mimeType', '')}, {size} bytes]"
+        if kind == "resource_link":
+            return f"[{block.get('name') or 'resource'}: {block.get('uri', '')}]"
+        if kind == "resource":
+            resource = block.get("resource") or {}
+            return resource.get("text") or f"[resource: {resource.get('uri', '')}]"
+        return ""
 
     def _call_tool_text(self, tool_name, arguments):
         """The tool's answer as text, for an assistant to read."""
@@ -665,8 +792,11 @@ class LLMMcpClientServer(models.Model):
             input_schema = tool_def.get("inputSchema") or {}
 
             # Sanitize: MCP tool names must match ^[a-zA-Z0-9_-]{1,64}$
-            safe_server = re.sub(r'[^a-zA-Z0-9_-]', '_', self.name)
-            safe_name = f"{safe_server}__{mcp_name}"[:64]
+            safe_server = re.sub(r"[^a-zA-Z0-9_-]", "_", self.name)
+            safe_name = f"{safe_server}__{mcp_name}"
+            if len(safe_name) > 64:
+                # Cut names keep a hash of the full one, so two long names never meet.
+                safe_name = f"{safe_name[:55]}_{hashlib.sha1(safe_name.encode()).hexdigest()[:8]}"
 
             vals = {
                 "name": safe_name,
@@ -674,12 +804,22 @@ class LLMMcpClientServer(models.Model):
                 "description": description,
                 "implementation": "mcp_client",
                 "mcp_server_id": self.id,
-                "input_schema": json.dumps(input_schema, indent=2) if input_schema else False,
+                "input_schema": json.dumps(input_schema, indent=2)
+                if input_schema
+                else False,
                 "active": True,
-                "read_only_hint": tool_def.get("annotations", {}).get("readOnlyHint", False),
-                "destructive_hint": tool_def.get("annotations", {}).get("destructiveHint", True),
-                "idempotent_hint": tool_def.get("annotations", {}).get("idempotentHint", False),
-                "open_world_hint": tool_def.get("annotations", {}).get("openWorldHint", True),
+                "read_only_hint": tool_def.get("annotations", {}).get(
+                    "readOnlyHint", False
+                ),
+                "destructive_hint": tool_def.get("annotations", {}).get(
+                    "destructiveHint", True
+                ),
+                "idempotent_hint": tool_def.get("annotations", {}).get(
+                    "idempotentHint", False
+                ),
+                "open_world_hint": tool_def.get("annotations", {}).get(
+                    "openWorldHint", True
+                ),
             }
 
             existing_tool = existing_by_mcp_name.get(mcp_name)
@@ -699,7 +839,10 @@ class LLMMcpClientServer(models.Model):
 
         _logger.info(
             "MCP tool sync for '%s': %d created, %d updated, %d deactivated",
-            self.name, created, updated, deactivated,
+            self.name,
+            created,
+            updated,
+            deactivated,
         )
         return {"created": created, "updated": updated, "deactivated": deactivated}
 

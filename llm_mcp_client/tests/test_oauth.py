@@ -7,6 +7,8 @@ from odoo import fields
 from odoo.exceptions import AccessError, UserError
 from odoo.tests.common import TransactionCase, tagged
 
+from odoo.addons.llm_mcp_client.models import llm_mcp_client_server
+
 MCP = "https://mcp.example.test/mcp"
 ISSUER = "https://auth.example.test"
 
@@ -105,6 +107,8 @@ class TestMcpOAuth(TransactionCase):
 
     def setUp(self):
         super().setUp()
+        llm_mcp_client_server._sessions.clear()
+        self.addCleanup(llm_mcp_client_server._sessions.clear)
         self.fake = FakeServer()
         self.addCleanup(patch.stopall)
         patch("requests.get", side_effect=self.fake.get).start()
