@@ -394,21 +394,20 @@ class LLMThread(models.Model):
 
         if limit:
             # Two-step approach for efficiency:
-            # 1. Get the N most recent messages (DESC order)
+            # 1. Get the N most recent messages (DESC order). Not by write_date: a queued
+            # generation rewrites its tool message when the result comes (SMA-53).
             recent_messages = self.env["mail.message"].search(
                 domain,
-                order="create_date DESC, write_date DESC, id DESC",
+                order="create_date DESC, id DESC",
                 limit=limit,
             )
             # 2. Sort them chronologically for LLM context (ASC order)
-            messages = recent_messages.sorted(
-                lambda m: (m.create_date, m.write_date, m.id)
-            )
+            messages = recent_messages.sorted(lambda m: (m.create_date, m.id))
         else:
             # If no limit, get all messages in chronological order
             messages = self.env["mail.message"].search(
                 domain,
-                order="create_date ASC, write_date ASC, id ASC",
+                order="create_date ASC, id ASC",
             )
 
         return self._sanitize_message_window(messages)
@@ -468,23 +467,17 @@ class LLMThread(models.Model):
                 if tc_id:
                     tool_result_ids_in_window.add(tc_id)
 
-        messages_list = list(messages)
+        # A tool result whose call fell outside the window is dropped wherever it sits.
+        messages_list = [
+            m
+            for m in messages
+            if m.llm_role != "tool"
+            or not (m.body_json or {}).get("tool_call_id")
+            or m.body_json["tool_call_id"] in tool_use_ids_in_window
+        ]
 
         while messages_list:
             first = messages_list[0]
-
-            # Drop tool messages whose tool_use was cut off by the window limit
-            if first.llm_role == "tool":
-                tc_id = (first.body_json or {}).get("tool_call_id")
-                if tc_id and tc_id not in tool_use_ids_in_window:
-                    _logger.debug(
-                        "Dropping orphaned tool_result message %s "
-                        "(tool_call_id %s has no matching tool_use in window)",
-                        first.id,
-                        tc_id,
-                    )
-                    messages_list.pop(0)
-                    continue
 
             # Drop assistant messages at the start whose tool_use cycle is incomplete
             # (tool_use present but no tool_result in window → API would stall)
@@ -492,7 +485,8 @@ class LLMThread(models.Model):
                 tool_calls = (first.body_json or {}).get("tool_calls", [])
                 if tool_calls:
                     unresolved = [
-                        tc for tc in tool_calls
+                        tc
+                        for tc in tool_calls
                         if tc.get("id") not in tool_result_ids_in_window
                     ]
                     if unresolved:
@@ -535,7 +529,7 @@ class LLMThread(models.Model):
 
         result = self.env["mail.message"].search(
             domain,
-            order="create_date DESC, write_date DESC, id DESC",
+            order="create_date DESC, id DESC",
             limit=1,
         )
         # Keep the invariant explicit even when a deployment has stale search
@@ -705,7 +699,9 @@ class LLMThread(models.Model):
             yield {"type": "message_create", "message": tool_msg.to_store_format()}
 
             # Execute the tool call
-            result_msg = yield from tool_msg.execute_tool_call(thread_model=self, tool_call=tool_call)
+            result_msg = yield from tool_msg.execute_tool_call(
+                thread_model=self, tool_call=tool_call
+            )
             return result_msg
 
         except Exception as e:
@@ -715,8 +711,16 @@ class LLMThread(models.Model):
             # for the same id, and the thread would fail on every turn after.
             try:
                 if tool_msg:
-                    tool_data = dict(tool_msg.body_json or {}, status="error", error=str(e))
-                    tool_msg.write({"body_json": tool_msg._sanitize_tool_context_payload(tool_data)})
+                    tool_data = dict(
+                        tool_msg.body_json or {}, status="error", error=str(e)
+                    )
+                    tool_msg.write(
+                        {
+                            "body_json": tool_msg._sanitize_tool_context_payload(
+                                tool_data
+                            )
+                        }
+                    )
                     error_msg = tool_msg
                 else:
                     error_msg = self.env["mail.message"].create_tool_error_message(
