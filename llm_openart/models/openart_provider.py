@@ -303,17 +303,26 @@ class LLMProvider(models.Model):
         )
 
     def _openart_download(self, url):
-        """A public https file, no redirects, at most MAX_UPLOAD_BYTES."""
+        """A public https file, no redirects, no compression, at most MAX_UPLOAD_BYTES."""
         answer = requests.get(
-            _public_https(url), timeout=(10, 120), stream=True, allow_redirects=False
+            _public_https(url),
+            timeout=(10, 120),
+            stream=True,
+            allow_redirects=False,
+            headers={"Accept-Encoding": "identity"},
         )
         answer.raise_for_status()
-        data = b""
-        for chunk in answer.iter_content(1 << 20):
-            data += chunk
-            if len(data) > MAX_UPLOAD_BYTES:
+        if (
+            answer.headers.get("Content-Encoding", "identity") != "identity"
+            or int(answer.headers.get("Content-Length") or 0) > MAX_UPLOAD_BYTES
+        ):
+            raise UserError(_("%s cannot be sent to OpenArt.", url))
+        data = bytearray()
+        for chunk in answer.raw.stream(1 << 20, decode_content=False):
+            if len(data) + len(chunk) > MAX_UPLOAD_BYTES:
                 raise UserError(_("%s is too big to send to OpenArt.", url))
-        return data
+            data += chunk
+        return bytes(data)
 
     def _openart_upload(self, attachment):
         """Send a file to OpenArt (sign, PUT, confirm) and return its visual reference."""
