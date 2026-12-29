@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="llm_provider_view_form_openart" model="ir.ui.view">
+        <field name="name">llm.provider.form.openart</field>
+        <field name="model">llm.provider</field>
+        <field name="inherit_id" ref="llm.llm_provider_view_form"/>
+        <field name="arch" type="xml">
+            <field name="api_key" position="after">
+                <field name="openart_server_id" invisible="service != 'openart'" required="service == 'openart'"/>
+            </field>
+        </field>
+    </record>
+</odoo>

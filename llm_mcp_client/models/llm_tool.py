@@ -64,8 +64,7 @@ class LLMTool(models.Model):
 
         if not self.mcp_server_id:
             raise UserError(
-                _("Tool '%(tool)s' has no MCP server configured.")
-                % {"tool": self.name}
+                _("Tool '%(tool)s' has no MCP server configured.") % {"tool": self.name}
             )
         if not self.mcp_tool_name:
             raise UserError(
@@ -82,7 +81,7 @@ class LLMTool(models.Model):
             kwargs,
         )
 
-        return self.mcp_server_id.call_tool(self.mcp_tool_name, kwargs)
+        return self.mcp_server_id._call_tool_text(self.mcp_tool_name, kwargs)
 
     # ── Override execute() to support mcp_client without a Python method ──────
 
@@ -110,6 +109,7 @@ class LLMTool(models.Model):
         if self.implementation == "mcp_client":
             if self.input_schema:
                 import json
+
                 return json.loads(self.input_schema)
             # Return a permissive empty schema if nothing was synced
             return {"type": "object", "properties": {}}

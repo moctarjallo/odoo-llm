@@ -1,6 +1,6 @@
 {
     "name": "LLM Content Generation",
-    "version": "18.0.2.1.0",
+    "version": "18.0.2.2.0",
     "category": "Productivity/Discuss",
     "summary": "Content generation capabilities for LLM models",
     "description": """
