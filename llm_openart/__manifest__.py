@@ -10,7 +10,7 @@
     "author": "Apexive Solutions LLC",
     "website": "https://github.com/apexive/odoo-llm",
     "category": "Technical",
-    "version": "18.0.1.0.0",
+    "version": "18.0.1.0.1",
     "depends": ["llm_generate", "llm_mcp_client"],
     "data": ["views/llm_provider_views.xml"],
     "license": "LGPL-3",

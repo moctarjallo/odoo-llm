@@ -282,18 +282,23 @@ class LLMProvider(models.Model):
         attachment = self.env["ir.attachment"].sudo().browse(attachment_id).exists()
         message = self.env.context.get("message")
         if attachment and message and message.model and message.res_id:
-            thread_files = (
+            messages = (
                 self.env["mail.message"]
                 .sudo()
                 .search(
                     [("model", "=", message.model), ("res_id", "=", message.res_id)]
                 )
-                .attachment_ids
             )
-            if attachment in thread_files or (
-                attachment.res_model,
-                attachment.res_id,
-            ) == (message.model, message.res_id):
+            # A video part's last frame hangs on the tool message that made it.
+            if (
+                attachment in messages.attachment_ids
+                or (attachment.res_model, attachment.res_id)
+                == (message.model, message.res_id)
+                or (
+                    attachment.res_model == "mail.message"
+                    and attachment.res_id in messages.ids
+                )
+            ):
                 return attachment
         elif attachment:
             attachment.with_env(self.env).check_access("read")
