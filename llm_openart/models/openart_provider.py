@@ -1,7 +1,9 @@
 import base64
 import copy
+import json
 import logging
 import mimetypes
+import time
 
 import requests
 
@@ -11,6 +13,10 @@ from odoo.exceptions import UserError
 _logger = logging.getLogger(__name__)
 
 RUNNING = ("PENDING", "RUNNING", "QUEUED")
+# Starter: $14 for 4 000 credits. Set llm_openart.usd_per_credit to the plan's.
+USD_PER_CREDIT = "0.0035"
+QUOTE_SECONDS = 3600
+_quotes = {}
 REFERENCE_HINT = (
     "Odoo attachment ids (photos, voice clips, videos) or saved references such as "
     '"character:<id>". Name them in the prompt by position: image 1, image 2, the audio.'
@@ -196,6 +202,42 @@ class LLMProvider(models.Model):
             "model_name": model.name,
             "provider": "openart",
         }, urls
+
+    # ── Price ─────────────────────────────────────────────────────────────────
+
+    def openart_generation_cost_usd(self, model, inputs):
+        """OpenArt's quote for these settings, in USD; quotes are kept an hour."""
+        self.ensure_one()
+        self.openart_get_input_schema(model)
+        details = model.details
+        props = details["openart_schema"].get("properties") or {}
+        params = {
+            k: v
+            for k, v in (inputs or {}).items()
+            if k in props and not _is_reference(props[k])
+        }
+        key = (self.id, model.name, json.dumps(params, sort_keys=True, default=str))
+        cached = _quotes.get(key)
+        if cached and cached[0] > time.time():
+            credits = cached[1]
+        else:
+            quote = self._openart(
+                "openart_model_cost",
+                model=details["openart_model"],
+                mode=details["openart_mode"],
+                params=params,
+            )
+            items = quote.get("items") or []
+            if not items:
+                return None
+            credits = items[0]["totalCredits"]
+            _quotes[key] = (time.time() + QUOTE_SECONDS, credits)
+        rate = float(
+            self.env["ir.config_parameter"]
+            .sudo()
+            .get_param("llm_openart.usd_per_credit", USD_PER_CREDIT)
+        )
+        return credits * rate
 
     # ── References ────────────────────────────────────────────────────────────
 

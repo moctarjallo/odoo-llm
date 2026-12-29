@@ -76,6 +76,14 @@ class FakeOpenArt:
             }
         if tool == "openart_generate_video":
             return {"historyId": "h-1", "status": "PENDING"}
+        if tool == "openart_model_cost":
+            seconds = arguments["params"].get("duration", 5)
+            return {
+                "currency": "credits",
+                "items": [
+                    {"totalCredits": 35 * seconds, "config": arguments["params"]}
+                ],
+            }
         if tool == "openart_creation_get":
             return self.status
         raise AssertionError(tool)
@@ -212,3 +220,26 @@ class TestOpenArtProvider(TransactionCase):
         self.assertTrue(self.provider.can_queue_generation())
         with self.assertRaises(UserError):
             self.provider.openart_generate({"prompt": "p"}, self.model)
+
+    def test_a_request_is_priced_by_openart_s_quote(self):
+        self.env["ir.config_parameter"].sudo().set_param(
+            "llm_openart.usd_per_credit", "0.0035"
+        )
+        cost = self.provider.generation_cost_usd(
+            self.model, {"duration": 10, "visualReferences": [1]}
+        )
+        self.assertAlmostEqual(cost, 350 * 0.0035)
+        quoted = [
+            args for tool, args in self.fake.calls if tool == "openart_model_cost"
+        ]
+        self.assertEqual(
+            quoted[-1]["params"],
+            {"duration": 10},
+            "references are not part of the quote",
+        )
+        self.provider.generation_cost_usd(self.model, {"duration": 10})
+        self.assertEqual(
+            sum(1 for tool, _a in self.fake.calls if tool == "openart_model_cost"),
+            1,
+            "kept an hour",
+        )

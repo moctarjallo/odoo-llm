@@ -32,3 +32,9 @@ class LLMProvider(models.Model):
     def queued_generation_result(self, request_id, model):
         """None while the provider is still on it, else (output_data, urls); raises when it failed."""
         return self._dispatch("queued_generation_result", request_id, model=model)
+
+    def generation_cost_usd(self, model, inputs):
+        """What one request costs at a provider that prices per request, in USD; None for the others."""
+        if self.service and hasattr(self, f"{self.service}_generation_cost_usd"):
+            return self._dispatch("generation_cost_usd", model, inputs)
+        return None
