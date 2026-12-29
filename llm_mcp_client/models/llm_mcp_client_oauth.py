@@ -37,7 +37,13 @@ OAUTH_FIELDS = (
 
 def _public_https(url):
     """A remote address we may call: https, and not a private, loopback or link-local host."""
-    parts = urlsplit(url or "")
+    if (
+        not url
+        or any(c in url for c in "\\@")
+        or any(ord(c) <= 32 or ord(c) == 127 for c in url)
+    ):
+        raise UserError(_("Refusing a malformed OAuth address: %s", url))
+    parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
         raise UserError(_("Refusing a non-https OAuth address: %s", url))
     try:
@@ -46,13 +52,8 @@ def _public_https(url):
         raise UserError(_("Cannot resolve %s", parts.hostname)) from e
     for address in addresses:
         ip = ipaddress.ip_address(address.split("%")[0])
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_reserved
-            or ip.is_multicast
-        ):
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if not ip.is_global or ip.is_multicast:
             raise UserError(
                 _("Refusing an OAuth address on a private network: %s", url)
             )
@@ -120,8 +121,14 @@ class LLMMcpClientServer(models.Model):
             raise UserError(
                 _("'%s' publishes no OAuth authorization server.", self.name)
             )
+        if resource.get("resource") and resource["resource"].rstrip(
+            "/"
+        ) != self.url.rstrip("/"):
+            raise UserError(
+                _("'%s' describes another resource than its address.", self.name)
+            )
         metadata = answer.json()
-        if metadata.get("issuer", issuer).rstrip("/") != issuer:
+        if (metadata.get("issuer") or "").rstrip("/") != issuer:
             raise UserError(
                 _(
                     "'%s' names an authorization server that does not answer for itself.",
@@ -136,7 +143,7 @@ class LLMMcpClientServer(models.Model):
             if metadata.get(key):
                 _public_https(metadata[key])
         metadata["issuer"] = issuer
-        metadata["_resource"] = resource.get("resource") or self.url
+        metadata["_resource"] = self.url
         metadata["_scope"] = " ".join(
             resource.get("scopes_supported") or metadata.get("scopes_supported") or []
         )
@@ -186,9 +193,21 @@ class LLMMcpClientServer(models.Model):
             server.oauth_client_id = answer.json()["client_id"]
         verifier = secrets.token_urlsafe(64)
         state = secrets.token_urlsafe(32)
+        pinned = {}
+        if (server.oauth_issuer, server.oauth_token_endpoint) != (
+            metadata["issuer"],
+            metadata["token_endpoint"],
+        ):
+            # Tokens from another authorization server must never be sent to this one.
+            pinned = {
+                "oauth_access_token": False,
+                "oauth_refresh_token": False,
+                "oauth_expires_at": False,
+            }
         # The endpoints are pinned now: the exchange and refreshes go nowhere else.
         super(LLMMcpClientServer, server).write(
             {
+                **pinned,
                 "oauth_issuer": metadata["issuer"],
                 "oauth_token_endpoint": metadata["token_endpoint"],
                 "oauth_resource": metadata["_resource"],

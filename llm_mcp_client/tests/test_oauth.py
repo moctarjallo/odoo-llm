@@ -43,6 +43,7 @@ class FakeServer:
         if url == f"{ISSUER}/.well-known/oauth-authorization-server":
             return answer(
                 body={
+                    "issuer": ISSUER,
                     "authorization_endpoint": f"{ISSUER}/authorize",
                     "token_endpoint": f"{ISSUER}/token",
                     "registration_endpoint": f"{ISSUER}/register",
@@ -225,3 +226,18 @@ class TestMcpOAuth(TransactionCase):
         )
         with self.assertRaises(AccessError):
             self.server.with_user(user).action_oauth_connect()
+
+    def test_a_backslash_or_user_part_in_an_address_is_refused(self):
+        for url in (
+            "https://mcp.example.test\\@evil.test/mcp",
+            "https://user@mcp.example.test/mcp",
+        ):
+            self.server.url = url
+            with self.assertRaisesRegex(UserError, "malformed"):
+                self.server.action_oauth_connect()
+
+    def test_a_new_authorization_server_drops_the_old_tokens(self):
+        self._sign_in()
+        self.server.sudo().oauth_token_endpoint = "https://old.example.test/token"
+        self.server.action_oauth_connect()
+        self.assertFalse(self.server.sudo().oauth_refresh_token)
