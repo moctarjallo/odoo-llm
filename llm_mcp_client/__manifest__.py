@@ -1,6 +1,6 @@
 {
     "name": "LLM MCP Client",
-    "version": "18.0.1.0.0",
+    "version": "18.0.1.1.0",
     "category": "Technical",
     "summary": "Connect Odoo AI assistants to external MCP servers as tool sources",
     "description": """

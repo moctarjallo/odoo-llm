@@ -1,0 +1,168 @@
+import json
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
+
+from odoo import fields
+from odoo.exceptions import UserError
+from odoo.tests.common import TransactionCase, tagged
+
+MCP = "https://mcp.example.test/mcp"
+ISSUER = "https://auth.example.test"
+
+
+def answer(status=200, body=None, headers=None, text=None):
+    resp = MagicMock(
+        status_code=status,
+        ok=status < 400,
+        headers=headers or {"Content-Type": "application/json"},
+    )
+    resp.json.return_value = body or {}
+    resp.text = text if text is not None else json.dumps(body or {})
+    resp.raise_for_status.side_effect = None if status < 400 else Exception(status)
+    return resp
+
+
+class FakeServer:
+    """OpenArt's shape (2026-12-29): resource metadata, dynamic registration, PKCE, refresh, sessions."""
+
+    def __init__(self):
+        self.posts = []
+        self.tokens = {"access-1"}
+        self.next_access = 1
+
+    def get(self, url, **kwargs):
+        if url == "https://mcp.example.test/.well-known/oauth-protected-resource/mcp":
+            return answer(
+                body={
+                    "resource": MCP,
+                    "authorization_servers": [ISSUER],
+                    "scopes_supported": ["full_access"],
+                }
+            )
+        if url == f"{ISSUER}/.well-known/oauth-authorization-server":
+            return answer(
+                body={
+                    "authorization_endpoint": f"{ISSUER}/authorize",
+                    "token_endpoint": f"{ISSUER}/token",
+                    "registration_endpoint": f"{ISSUER}/register",
+                }
+            )
+        return answer(404)
+
+    def post(self, url, json=None, data=None, headers=None, **kwargs):
+        self.posts.append((url, json or data, headers or {}))
+        if url == f"{ISSUER}/register":
+            return answer(201, {"client_id": "client-1"})
+        if url == f"{ISSUER}/token":
+            self.next_access += 1
+            token = f"access-{self.next_access}"
+            self.tokens.add(token)
+            return answer(
+                body={
+                    "access_token": token,
+                    "refresh_token": "refresh-1",
+                    "expires_in": 3600,
+                }
+            )
+        if url == MCP:
+            if (headers or {}).get("Authorization", "").removeprefix(
+                "Bearer "
+            ) not in self.tokens:
+                return answer(401)
+            if json.get("method") == "initialize":
+                return answer(
+                    body={"jsonrpc": "2.0", "id": 1, "result": {}},
+                    headers={
+                        "Content-Type": "application/json",
+                        "Mcp-Session-Id": "session-9",
+                    },
+                )
+            if json.get("method") == "tools/call":
+                message = {
+                    "jsonrpc": "2.0",
+                    "id": json["id"],
+                    "result": {
+                        "content": [{"type": "text", "text": '{"historyId": "h-1"}'}],
+                        "structuredContent": {
+                            "historyId": "h-1",
+                            "session": headers.get("Mcp-Session-Id"),
+                        },
+                    },
+                }
+                return answer(
+                    headers={"Content-Type": "text/event-stream"},
+                    text=f"event: message\ndata: {__import__('json').dumps(message)}\n\n",
+                )
+            return answer(202)
+        return answer(404)
+
+
+@tagged("post_install", "-at_install")
+class TestMcpOAuth(TransactionCase):
+    """OpenArt's MCP server signs in by OAuth, not a fixed token (SMA-53)."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake = FakeServer()
+        self.addCleanup(patch.stopall)
+        patch("requests.get", side_effect=self.fake.get).start()
+        patch("requests.post", side_effect=self.fake.post).start()
+        self.server = self.env["llm.mcp.client.server"].create(
+            {"name": "OpenArt", "transport": "http", "url": MCP, "auth_type": "oauth"}
+        )
+
+    def _sign_in(self):
+        action = self.server.action_oauth_connect()
+        query = parse_qs(urlsplit(action["url"]).query)
+        self.server._oauth_finish("code-1")
+        return query
+
+    def test_connect_registers_once_and_asks_with_pkce(self):
+        query = self._sign_in()
+        self.assertEqual(query["client_id"], ["client-1"])
+        self.assertEqual(query["code_challenge_method"], ["S256"])
+        self.assertEqual(query["resource"], [MCP])
+        self.assertEqual(query["scope"], ["full_access"])
+        self.server.action_oauth_connect()
+        self.assertEqual(
+            sum(1 for p in self.fake.posts if p[0].endswith("/register")), 1
+        )
+
+    def test_the_code_is_traded_with_its_verifier(self):
+        self.server.action_oauth_connect()
+        verifier = self.server.sudo().oauth_code_verifier
+        self.server._oauth_finish("code-1")
+        sent = next(p[1] for p in self.fake.posts if p[0].endswith("/token"))
+        self.assertEqual(sent["code_verifier"], verifier)
+        self.assertEqual(sent["code"], "code-1")
+        server = self.server.sudo()
+        self.assertTrue(self.server.oauth_connected)
+        self.assertEqual(server.oauth_refresh_token, "refresh-1")
+        self.assertFalse(server.oauth_state)
+
+    def test_an_expiring_token_is_refreshed(self):
+        self._sign_in()
+        self.server.sudo().oauth_expires_at = fields.Datetime.now() + timedelta(
+            seconds=10
+        )
+        old = self.server.sudo().oauth_access_token
+        self.assertNotEqual(self.server._oauth_access_token(), old)
+
+    def test_a_refused_token_is_refreshed_once_and_retried(self):
+        self._sign_in()
+        self.server.sudo().oauth_access_token = "revoked"
+        data = self.server.call_tool_data("openart_creation_get", {"historyId": "h-1"})
+        self.assertEqual(data["historyId"], "h-1")
+
+    def test_a_tool_answers_through_the_session_in_an_event_stream(self):
+        self._sign_in()
+        data = self.server.call_tool_data("openart_generate_video", {"model": "m"})
+        self.assertEqual(data, {"historyId": "h-1", "session": "session-9"})
+        self.assertEqual(
+            self.server.call_tool("openart_generate_video", {}), '{"historyId": "h-1"}'
+        )
+
+    def test_without_sign_in_it_says_to_connect(self):
+        with self.assertRaisesRegex(UserError, "not signed in"):
+            self.server.call_tool_data("openart_creation_get", {"historyId": "h-1"})

@@ -247,12 +247,25 @@ class LLMMcpClientServer(models.Model):
     def _build_headers(self):
         headers = {
             "Content-Type": "application/json",
-            "Accept": "application/json",
+            # Streamable HTTP servers may answer with an event stream.
+            "Accept": "application/json, text/event-stream",
             "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
         }
         if self.auth_type == "bearer" and self.token:
             headers["Authorization"] = f"Bearer {self.token}"
+        elif self.auth_type == "oauth":
+            headers["Authorization"] = f"Bearer {self._oauth_access_token()}"
+        session = self.env.context.get("mcp_session_id")
+        if session:
+            headers["Mcp-Session-Id"] = session
         return headers
+
+    def _http_post(self, payload):
+        resp = requests.post(self.url, json=payload, headers=self._build_headers(), timeout=self.timeout)
+        if resp.status_code == 401 and self.auth_type == "oauth":
+            self._oauth_access_token(force_refresh=True)
+            resp = requests.post(self.url, json=payload, headers=self._build_headers(), timeout=self.timeout)
+        return resp
 
     def _jsonrpc_call_http(self, method, params=None, req_id=1):
         self.ensure_one()
@@ -263,12 +276,7 @@ class LLMMcpClientServer(models.Model):
             "params": params or {},
         }
         try:
-            resp = requests.post(
-                self.url,
-                json=payload,
-                headers=self._build_headers(),
-                timeout=self.timeout,
-            )
+            resp = self._http_post(payload)
             resp.raise_for_status()
         except requests.exceptions.Timeout:
             raise UserError(
@@ -283,14 +291,55 @@ class LLMMcpClientServer(models.Model):
             raise UserError(
                 _("HTTP error from '%(name)s': %(err)s") % {"name": self.name, "err": str(e)}
             )
+        data = self._parse_http_answer(resp, req_id)
+        return self._extract_jsonrpc_result(data)
+
+    def _mcp_open_session(self):
+        """Initialize over HTTP and return self carrying the server's session id, if any."""
+        self.ensure_one()
+        payload = {
+            "jsonrpc": JSONRPC_VERSION, "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "clientInfo": {"name": "Odoo LLM MCP Client", "version": "18.0.1.0.0"},
+                "capabilities": {},
+            },
+        }
         try:
-            data = resp.json()
+            resp = self._http_post(payload)
+        except requests.exceptions.RequestException as e:
+            raise UserError(_("Cannot reach '%(name)s': %(err)s") % {"name": self.name, "err": str(e)}) from e
+        if not resp.ok:
+            # Stateless servers may not implement initialize.
+            _logger.debug("MCP initialize failed for %s: %s", self.name, resp.status_code)
+            return self
+        server = self.with_context(mcp_session_id=resp.headers.get("Mcp-Session-Id"))
+        try:
+            requests.post(self.url, json={"jsonrpc": JSONRPC_VERSION, "method": "notifications/initialized"},
+                          headers=server._build_headers(), timeout=self.timeout)
+        except requests.exceptions.RequestException:
+            _logger.debug("MCP initialized notification failed for %s", self.name)
+        return server
+
+    def _parse_http_answer(self, resp, req_id):
+        """A JSON body, or the matching message of an event stream."""
+        if resp.headers.get("Content-Type", "").startswith("text/event-stream"):
+            for line in resp.text.splitlines():
+                if line.startswith("data:"):
+                    try:
+                        message = json.loads(line[5:].strip())
+                    except ValueError:
+                        continue
+                    if message.get("id") == req_id:
+                        return message
+            raise UserError(_("'%s' sent no answer in its event stream.") % self.name)
+        try:
+            return resp.json()
         except ValueError:
             raise UserError(
                 _("'%(name)s' returned non-JSON: %(body)s")
                 % {"name": self.name, "body": resp.text[:200]}
-            )
-        return self._extract_jsonrpc_result(data)
+            ) from None
 
     # ── Stdio transport ───────────────────────────────────────────────────────
 
@@ -437,8 +486,7 @@ class LLMMcpClientServer(models.Model):
                 if 1 not in results:
                     raise UserError(_("No response to initialize from '%s'.") % self.name)
             else:
-                self._mcp_initialize()
-                self._jsonrpc_call("ping", req_id=2)
+                self._mcp_open_session()._jsonrpc_call("ping", req_id=2)
             self.write({"sync_status": "ok", "sync_error": False})
             return {
                 "type": "ir.actions.client",
@@ -520,21 +568,6 @@ class LLMMcpClientServer(models.Model):
 
     # ── MCP protocol helpers ──────────────────────────────────────────────────
 
-    def _mcp_initialize(self):
-        self.ensure_one()
-        try:
-            self._jsonrpc_call(
-                "initialize",
-                params={
-                    "protocolVersion": MCP_PROTOCOL_VERSION,
-                    "clientInfo": {"name": "Odoo LLM MCP Client", "version": "18.0.1.0.0"},
-                    "capabilities": {},
-                },
-                req_id=1,
-            )
-        except UserError as e:
-            _logger.debug("MCP initialize failed for %s (may be stateless): %s", self.name, e)
-
     def _fetch_tools_list(self):
         self.ensure_one()
         if self.transport == "stdio":
@@ -550,8 +583,7 @@ class LLMMcpClientServer(models.Model):
             ])
             result = results.get(3, {})
         else:
-            self._mcp_initialize()
-            result = self._jsonrpc_call("tools/list", req_id=3)
+            result = self._mcp_open_session()._jsonrpc_call("tools/list", req_id=3)
 
         tools = result.get("tools", [])
         if not isinstance(tools, list):
@@ -561,7 +593,7 @@ class LLMMcpClientServer(models.Model):
             )
         return tools
 
-    def call_tool(self, tool_name, arguments):
+    def _call_tool(self, tool_name, arguments):
         self.ensure_one()
         if self.transport == "stdio":
             results = self._jsonrpc_session_stdio([
@@ -575,24 +607,39 @@ class LLMMcpClientServer(models.Model):
             ])
             result = results.get(10, {})
         else:
-            result = self._jsonrpc_call(
+            result = self._mcp_open_session()._jsonrpc_call(
                 "tools/call",
                 params={"name": tool_name, "arguments": arguments},
                 req_id=10,
             )
-        is_error = result.get("isError", False)
-        content_blocks = result.get("content", [])
         text = "\n".join(
             block.get("text", "")
-            for block in content_blocks
+            for block in result.get("content", [])
             if block.get("type") == "text"
         )
-        if is_error:
+        if result.get("isError", False):
             raise UserError(
                 _("Remote MCP tool '%(tool)s' on '%(server)s' returned an error: %(msg)s")
                 % {"tool": tool_name, "server": self.name, "msg": text}
             )
-        return text
+        return result, text
+
+    def call_tool(self, tool_name, arguments):
+        """The tool's answer as text, for an assistant to read."""
+        return self._call_tool(tool_name, arguments)[1]
+
+    def call_tool_data(self, tool_name, arguments):
+        """The tool's structured answer, for code to read."""
+        result, text = self._call_tool(tool_name, arguments)
+        if isinstance(result.get("structuredContent"), dict):
+            return result["structuredContent"]
+        try:
+            return json.loads(text)
+        except ValueError:
+            raise UserError(
+                _("'%(tool)s' on '%(server)s' answered no data: %(text)s")
+                % {"tool": tool_name, "server": self.name, "text": text[:200]}
+            ) from None
 
     # ── Tool upsert logic ─────────────────────────────────────────────────────
 

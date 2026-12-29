@@ -79,6 +79,15 @@
                                password="True"
                                invisible="auth_type != 'bearer'"
                                required="auth_type == 'bearer'"/>
+                        <field name="oauth_connected" invisible="auth_type != 'oauth'" string="Signed in"/>
+                        <div colspan="2" invisible="auth_type != 'oauth'">
+                            <button name="action_oauth_connect" type="object" class="btn-primary"
+                                    string="Connect" invisible="oauth_connected"/>
+                            <button name="action_oauth_connect" type="object" class="btn-secondary"
+                                    string="Sign in again" invisible="not oauth_connected"/>
+                            <button name="action_oauth_disconnect" type="object" class="btn-link"
+                                    string="Disconnect" invisible="not oauth_connected"/>
+                        </div>
                     </group>
 
                     <!-- Stdio fields -->
