@@ -197,6 +197,25 @@ class TestOpenArtProvider(TransactionCase):
             )
         self.put.assert_not_called()
 
+    def test_a_frame_kept_on_one_of_its_messages_is_sent(self):
+        frame = self._photo(res_model="mail.message", res_id=self.message.id)
+        self.provider.with_context(message=self.message).openart_queue_generation(
+            {"prompt": "p", "visualReferences": [frame.id]}, self.model
+        )
+        self.put.assert_called_once()
+
+    def test_a_frame_on_another_conversations_message_is_not_sent(self):
+        stranger = self.env["res.partner"].create({"name": "Someone else"})
+        their_message = self.env["mail.message"].create(
+            {"model": "res.partner", "res_id": stranger.id, "body": "x"}
+        )
+        frame = self._photo(res_model="mail.message", res_id=their_message.id)
+        with self.assertRaisesRegex(UserError, "not part of this conversation"):
+            self.provider.with_context(message=self.message).openart_queue_generation(
+                {"prompt": "p", "visualReferences": [frame.id]}, self.model
+            )
+        self.put.assert_not_called()
+
     def test_the_result_waits_then_gives_the_video(self):
         self.assertIsNone(
             self.provider.openart_queued_generation_result("h-1", self.model)
