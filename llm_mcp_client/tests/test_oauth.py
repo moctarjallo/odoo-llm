@@ -241,3 +241,18 @@ class TestMcpOAuth(TransactionCase):
         self.server.sudo().oauth_token_endpoint = "https://old.example.test/token"
         self.server.action_oauth_connect()
         self.assertFalse(self.server.sudo().oauth_refresh_token)
+
+    def test_ipv4_hidden_in_ipv6_is_checked(self):
+        import ipaddress
+
+        from odoo.addons.llm_mcp_client.models.llm_mcp_client_oauth import _global_ip
+
+        for address in (
+            "64:ff9b::a9fe:a9fe",
+            "::ffff:127.0.0.1",
+            "2002:0a00:0001::1",
+            "::7f00:1",
+            "240.0.0.1",
+        ):
+            self.assertFalse(_global_ip(ipaddress.ip_address(address)), address)
+        self.assertTrue(_global_ip(ipaddress.ip_address("93.184.216.34")))

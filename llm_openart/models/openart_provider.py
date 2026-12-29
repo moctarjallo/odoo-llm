@@ -10,6 +10,8 @@ import requests
 from odoo import _, fields, models
 from odoo.exceptions import UserError
 
+from odoo.addons.llm_mcp_client.models.llm_mcp_client_oauth import _public_https
+
 _logger = logging.getLogger(__name__)
 
 RUNNING = ("PENDING", "RUNNING", "QUEUED")
@@ -17,9 +19,10 @@ RUNNING = ("PENDING", "RUNNING", "QUEUED")
 USD_PER_CREDIT = "0.0035"
 QUOTE_SECONDS = 3600
 _quotes = {}
+MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 REFERENCE_HINT = (
-    "Odoo attachment ids (photos, voice clips, videos) or saved references such as "
-    '"character:<id>". Name them in the prompt by position: image 1, image 2, the audio.'
+    "Odoo attachment ids of this conversation (photos, voice clips, videos). "
+    "Name them in the prompt by position: image 1, image 2, the audio."
 )
 
 
@@ -216,7 +219,13 @@ class LLMProvider(models.Model):
             for k, v in (inputs or {}).items()
             if k in props and not _is_reference(props[k])
         }
-        key = (self.id, model.name, json.dumps(params, sort_keys=True, default=str))
+        key = (
+            self.env.cr.dbname,
+            self.id,
+            self.openart_server_id.id,
+            model.name,
+            json.dumps(params, sort_keys=True, default=str),
+        )
         cached = _quotes.get(key)
         if cached and cached[0] > time.time():
             credits = cached[1]
@@ -254,23 +263,17 @@ class LLMProvider(models.Model):
         return inputs
 
     def _openart_reference(self, value):
-        if isinstance(value, dict):
-            return value
-        if isinstance(value, str) and value.split(":", 1)[0] in (
-            "character",
-            "object",
-            "background",
-            "style",
-        ):
-            return {"type": "character", "id": value}
-        if isinstance(value, str) and value.split(":", 1)[0] in ("upload", "resource"):
-            return {"type": "image", "id": value}
-        raw = value.split(":", 1)[-1] if isinstance(value, str) else value
+        """Only the conversation's own files: an OpenArt handle could name another customer's media."""
+        raw = (
+            value.split(":", 1)[-1]
+            if isinstance(value, str) and value.startswith("attachment:")
+            else value
+        )
         try:
             attachment_id = int(raw)
         except (TypeError, ValueError):
             raise UserError(
-                _("Not an attachment or a saved reference: %s", value)
+                _("Not an attachment of this conversation: %s", value)
             ) from None
         return self._openart_upload(self._openart_allowed_attachment(attachment_id))
 
@@ -299,12 +302,23 @@ class LLMProvider(models.Model):
             _("Attachment %s is not part of this conversation.", attachment_id)
         )
 
+    def _openart_download(self, url):
+        """A public https file, no redirects, at most MAX_UPLOAD_BYTES."""
+        answer = requests.get(
+            _public_https(url), timeout=(10, 120), stream=True, allow_redirects=False
+        )
+        answer.raise_for_status()
+        data = b""
+        for chunk in answer.iter_content(1 << 20):
+            data += chunk
+            if len(data) > MAX_UPLOAD_BYTES:
+                raise UserError(_("%s is too big to send to OpenArt.", url))
+        return data
+
     def _openart_upload(self, attachment):
         """Send a file to OpenArt (sign, PUT, confirm) and return its visual reference."""
         if attachment.type == "url":
-            answer = requests.get(attachment.url, timeout=(10, 120))
-            answer.raise_for_status()
-            data = answer.content
+            data = self._openart_download(attachment.url)
         else:
             data = base64.b64decode(attachment.datas or b"")
         mimetype = attachment.mimetype or "application/octet-stream"

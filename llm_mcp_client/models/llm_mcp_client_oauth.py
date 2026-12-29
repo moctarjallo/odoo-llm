@@ -35,6 +35,20 @@ OAUTH_FIELDS = (
 )
 
 
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _global_ip(ip):
+    """A public unicast address, including the IPv4 one an IPv6 address may carry."""
+    if ip.version == 6:
+        if ip in NAT64:
+            return _global_ip(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+        embedded = ip.ipv4_mapped or ip.sixtofour or (ip.teredo and ip.teredo[1])
+        if embedded:
+            return _global_ip(embedded)
+    return ip.is_global and not (ip.is_reserved or ip.is_multicast)
+
+
 def _public_https(url):
     """A remote address we may call: https, and not a private, loopback or link-local host."""
     if (
@@ -51,9 +65,7 @@ def _public_https(url):
     except OSError as e:
         raise UserError(_("Cannot resolve %s", parts.hostname)) from e
     for address in addresses:
-        ip = ipaddress.ip_address(address.split("%")[0])
-        ip = getattr(ip, "ipv4_mapped", None) or ip
-        if not ip.is_global or ip.is_multicast:
+        if not _global_ip(ipaddress.ip_address(address.split("%")[0])):
             raise UserError(
                 _("Refusing an OAuth address on a private network: %s", url)
             )

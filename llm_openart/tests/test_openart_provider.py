@@ -164,7 +164,7 @@ class TestOpenArtProvider(TransactionCase):
         ).openart_queue_generation(
             {
                 "prompt": "Denise from image 1 smiles",
-                "visualReferences": [photo.id, "character:abc"],
+                "visualReferences": [photo.id],
             },
             self.model,
         )
@@ -185,7 +185,6 @@ class TestOpenArtProvider(TransactionCase):
                     "url": "https://cdn.openart.ai/u/a.jpg",
                     "label": "denise.jpg",
                 },
-                {"type": "character", "id": "character:abc"},
             ],
         )
 
@@ -243,3 +242,34 @@ class TestOpenArtProvider(TransactionCase):
             1,
             "kept an hour",
         )
+
+    def test_openart_handles_and_raw_references_are_refused(self):
+        for value in (
+            "character:abc",
+            "upload:x",
+            "resource:y",
+            {"type": "image", "id": "z", "url": "u"},
+        ):
+            with self.assertRaisesRegex(UserError, "Not an attachment"):
+                self.provider.with_context(
+                    message=self.message
+                ).openart_queue_generation(
+                    {"prompt": "p", "visualReferences": [value]}, self.model
+                )
+
+    def test_a_url_file_on_a_private_network_is_not_fetched(self):
+        theirs = self._photo(
+            type="url", url="https://intranet.example/x.jpg", datas=False
+        )
+        with (
+            patch(
+                "socket.getaddrinfo",
+                return_value=[(None, None, None, None, ("10.1.2.3", 0))],
+            ),
+            patch("requests.get") as get,
+            self.assertRaisesRegex(UserError, "private network"),
+        ):
+            self.provider.with_context(message=self.message).openart_queue_generation(
+                {"prompt": "p", "visualReferences": [theirs.id]}, self.model
+            )
+        get.assert_not_called()
