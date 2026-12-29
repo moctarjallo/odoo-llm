@@ -1,3 +1,7 @@
+from unittest.mock import MagicMock, patch
+
+import fal_client
+
 from odoo.exceptions import UserError
 from odoo.tests.common import TransactionCase
 
@@ -12,6 +16,12 @@ class TestFalAIProvider(TransactionCase):
                 "api_key": "test-key",
             }
         )
+
+    def test_a_changed_key_is_used_at_once(self):
+        """A new key on the provider was ignored until a restart (SMA-51)."""
+        self.assertEqual(self.provider.fal_ai_get_client().key, "test-key")
+        self.provider.api_key = "new-key"
+        self.assertEqual(self.provider.fal_ai_get_client().key, "new-key")
 
     def test_import_model_use_is_the_derived_capability(self):
         self.assertEqual(
@@ -308,3 +318,40 @@ class TestFalAIProvider(TransactionCase):
         model = self._edit_model("x/edit", ["image_url"], {"image_url": {"type": "string"}})
         resolved = self.provider._fal_ai_resolve_inputs({"image": attachment.id}, model)
         self.assertTrue(resolved["image_url"].startswith("data:image/png;base64,"))
+
+    def _queued_model(self):
+        return self.env["llm.model"].create(
+            {"name": "fal-ai/kling", "provider_id": self.provider.id, "model_use": "chat"}
+        )
+
+    def test_queued_generation_returns_the_request_id(self):
+        model = self._queued_model()
+        client = MagicMock()
+        client.submit.return_value.request_id = "req-9"
+        with patch.object(type(self.provider), "fal_ai_get_client", return_value=client), \
+                patch.object(type(self.provider), "_fal_ai_validate_inputs"):
+            self.assertEqual(self.provider.fal_ai_queue_generation({"prompt": "x"}, model), "req-9")
+        client.run.assert_not_called()
+
+    def test_queued_result_waits_then_returns_the_urls(self):
+        model = self._queued_model()
+        client = MagicMock()
+        client.status.return_value = fal_client.InProgress(logs=[])
+        get_client = patch.object(type(self.provider), "fal_ai_get_client", return_value=client)
+        with get_client:
+            self.assertIsNone(self.provider.fal_ai_queued_generation_result("req-9", model))
+            client.status.return_value = fal_client.Completed(logs=[], metrics={})
+            client.result.return_value = {"video": {"url": "https://v3b.fal.media/o.mp4"}}
+            _output, urls = self.provider.fal_ai_queued_generation_result("req-9", model)
+        self.assertEqual(urls[0]["url"], "https://v3b.fal.media/o.mp4")
+
+    def test_a_failed_request_raises(self):
+        model = self._queued_model()
+        client = MagicMock()
+        client.status.return_value = fal_client.Completed(
+            logs=[], metrics={}, error="Exhausted balance", error_type="x"
+        )
+        with patch.object(type(self.provider), "fal_ai_get_client", return_value=client), \
+                self.assertRaises(UserError):
+            self.provider.fal_ai_queued_generation_result("req-9", model)
+        client.result.assert_not_called()

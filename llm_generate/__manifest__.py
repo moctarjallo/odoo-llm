@@ -1,6 +1,6 @@
 {
     "name": "LLM Content Generation",
-    "version": "18.0.2.0.1",
+    "version": "18.0.2.1.0",
     "category": "Productivity/Discuss",
     "summary": "Content generation capabilities for LLM models",
     "description": """
@@ -22,7 +22,9 @@
         "web_json_editor",
     ],
     "data": [
+        "security/ir.model.access.csv",
         "data/llm_tool_data.xml",
+        "data/llm_generation_request_cron.xml",
         "views/llm_model_views.xml",
     ],
     "assets": {

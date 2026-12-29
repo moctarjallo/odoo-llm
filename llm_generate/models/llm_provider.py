@@ -19,3 +19,16 @@ class LLMProvider(models.Model):
         Dispatches to {service}_should_generate_io_schema() implementation.
         """
         return self._dispatch("should_generate_io_schema", model_record)
+
+    def can_queue_generation(self):
+        """Whether {service}_queue_generation exists: a request that returns at once, read later."""
+        self.ensure_one()
+        return bool(self.service) and hasattr(self, f"{self.service}_queue_generation")
+
+    def queue_generation(self, input_data, model):
+        """Submit a generation and return the provider's request id."""
+        return self._dispatch("queue_generation", input_data, model=model)
+
+    def queued_generation_result(self, request_id, model):
+        """None while the provider is still on it, else (output_data, urls); raises when it failed."""
+        return self._dispatch("queued_generation_result", request_id, model=model)
