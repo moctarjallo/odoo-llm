@@ -147,6 +147,47 @@ class TestAssistantAutonomy(TransactionCase):
         )
         self.assertTrue(errors)
 
+    def _approved_write_call(self, call_id="tamper"):
+        self.assistant.autonomy = "confirm"
+        self._run([{"tool_calls": [self._tool_call("autonomy_write", call_id)]}])
+        pending = self.thread.message_ids.filtered(
+            lambda message: message.llm_role == "tool"
+            and message.body_json.get("status") == "pending"
+        )
+        pending.autonomy_decide("approve")
+        assistant_message = self.thread.message_ids.filtered(
+            lambda message: message.llm_role == "assistant"
+            and message.has_tool_calls()
+        )[-1]
+        return pending, assistant_message
+
+    def _continue_approved(self):
+        with patch.object(
+            type(self.thread),
+            "_generate_assistant_response",
+            lambda thread: (yield from thread._handle_non_streaming_response({"content": "done"})),
+        ), patch.object(type(self.tools), "execute", self._execute_patch()), patch.object(
+            self.env.cr, "commit"
+        ):
+            list(self.thread.generate_messages())
+
+    def test_approved_call_rejects_altered_original(self):
+        _, assistant_message = self._approved_write_call()
+        calls = assistant_message.get_tool_calls()
+        calls[0]["function"]["arguments"] = '{"value": 10}'
+        assistant_message.write({"body_json": dict(assistant_message.body_json, tool_calls=calls)})
+        self._continue_approved()
+        self.assertFalse(self.calls)
+
+    def test_approved_call_rejects_duplicate_original_id(self):
+        _, assistant_message = self._approved_write_call("duplicate")
+        calls = assistant_message.get_tool_calls()
+        duplicate = dict(calls[0], function=dict(calls[0]["function"]))
+        calls.append(duplicate)
+        assistant_message.write({"body_json": dict(assistant_message.body_json, tool_calls=calls)})
+        self._continue_approved()
+        self.assertFalse(self.calls)
+
     def test_confirm_write_waits_and_read_only_runs(self):
         self.assistant.autonomy = "confirm"
         _, generated = self._run([{"tool_calls": [self._tool_call("autonomy_read"), self._tool_call("autonomy_write")] }])

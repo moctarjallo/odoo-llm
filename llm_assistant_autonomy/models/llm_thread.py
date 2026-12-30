@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 from odoo import _, models
 
 
@@ -53,7 +56,7 @@ class LLMThread(models.Model):
                     message, _("Write tool calls are disabled in Suggest mode.")
                 )
                 continue
-            original_call = False
+            original_calls = []
             assistant_messages = self.env["mail.message"].search(
                 [
                     ("model", "=", self._name),
@@ -63,22 +66,22 @@ class LLMThread(models.Model):
                 order="id desc",
             )
             for assistant_message in assistant_messages:
-                original_call = next(
-                    (
+                original_calls.extend(
+                    [
                         call
                         for call in assistant_message.get_tool_calls()
                         if call.get("id") == data.get("tool_call_id")
-                    ),
-                    False,
+                    ]
                 )
-                if original_call:
-                    break
+            original_call = original_calls[0] if len(original_calls) == 1 else False
             if (
                 not original_call
                 or original_call.get("function", {}).get("name") != name
+                or not data.get("call_hash")
+                or self._tool_call_hash(original_call) != data["call_hash"]
             ):
                 yield from self._fail_approved_call(
-                    message, _("The original tool call could not be found.")
+                    message, _("The original tool call is missing or has changed.")
                 )
                 continue
             yield from message.execute_tool_call(
@@ -87,6 +90,16 @@ class LLMThread(models.Model):
         if approved:
             last_message = self.get_latest_llm_message()
         return (yield from super().generate_messages(last_message))
+
+    @staticmethod
+    def _tool_call_hash(tool_call):
+        function = tool_call.get("function", {})
+        payload = {
+            "name": function.get("name"),
+            "arguments": function.get("arguments", "{}"),
+        }
+        serialized = json.dumps(payload, sort_keys=True)
+        return hashlib.sha256(serialized.encode()).hexdigest()
 
     def _fail_approved_call(self, message, reason):
         data = message.get_tool_data()
@@ -121,6 +134,7 @@ class LLMThread(models.Model):
                     tool_call, thread_model=self
                 )
                 data = dict(msg.body_json, status="pending")
+                data["call_hash"] = self._tool_call_hash(tool_call)
                 msg.write({"body_json": data})
                 yield {"type": "message_create", "message": msg.to_store_format()}
                 return msg
