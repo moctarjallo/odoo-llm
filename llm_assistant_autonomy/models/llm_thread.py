@@ -73,7 +73,10 @@ class LLMThread(models.Model):
                 )
                 if original_call:
                     break
-            if not original_call:
+            if (
+                not original_call
+                or original_call.get("function", {}).get("name") != name
+            ):
                 yield from self._fail_approved_call(
                     message, _("The original tool call could not be found.")
                 )
