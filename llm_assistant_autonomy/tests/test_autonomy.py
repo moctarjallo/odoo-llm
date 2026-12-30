@@ -111,6 +111,42 @@ class TestAssistantAutonomy(TransactionCase):
         self.assertIn("not available", tool_message.body_json["error"])
         self.assertFalse(self.calls)
 
+    def _approve_then_continue(self, tool_call, autonomy_after_approval=None):
+        self.assistant.autonomy = "confirm"
+        self._run([{"tool_calls": [tool_call]}])
+        pending = self.thread.message_ids.filtered(
+            lambda message: message.llm_role == "tool"
+            and message.body_json.get("status") == "pending"
+        )
+        pending.autonomy_decide("approve")
+        if autonomy_after_approval:
+            self.assistant.autonomy = autonomy_after_approval
+        with patch.object(
+            type(self.thread),
+            "_generate_assistant_response",
+            lambda thread: (yield from thread._handle_non_streaming_response({"content": "done"})),
+        ), patch.object(type(self.tools), "execute", self._execute_patch()), patch.object(
+            self.env.cr, "commit"
+        ):
+            list(self.thread.generate_messages())
+
+    def test_approved_call_uses_full_original_arguments(self):
+        full_value = "x" * 9001
+        call = self._tool_call("autonomy_write", args='{"value": "' + full_value + '"}')
+        self._approve_then_continue(call)
+        self.assertEqual(self.calls, [("autonomy_write", {"value": full_value})])
+
+    def test_suggest_policy_is_rechecked_after_approval(self):
+        self._approve_then_continue(
+            self._tool_call("autonomy_write"), autonomy_after_approval="suggest"
+        )
+        self.assertFalse(self.calls)
+        errors = self.thread.message_ids.filtered(
+            lambda message: message.llm_role == "tool"
+            and message.body_json.get("status") == "error"
+        )
+        self.assertTrue(errors)
+
     def test_confirm_write_waits_and_read_only_runs(self):
         self.assistant.autonomy = "confirm"
         _, generated = self._run([{"tool_calls": [self._tool_call("autonomy_read"), self._tool_call("autonomy_write")] }])

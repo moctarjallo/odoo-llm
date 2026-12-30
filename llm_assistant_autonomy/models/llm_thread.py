@@ -40,22 +40,56 @@ class LLMThread(models.Model):
             and message.get_tool_data().get("status") == "requested"
         )
         for message in approved:
-            name = message.get_tool_data().get("tool_name")
+            data = message.get_tool_data()
+            name = data.get("tool_name")
             tool = self.tool_ids.filtered(lambda item: item.name == name)[:1]
             if not tool:
-                data = dict(message.get_tool_data(), status="error")
-                message.write({"body_json": data})
-                error = self.env["mail.message"].create_tool_error_message(
-                    message.get_tool_data().get("tool_call"),
-                    _("This tool is not available in this thread."),
-                    thread_model=self,
+                yield from self._fail_approved_call(
+                    message, _("This tool is not available in this thread.")
                 )
-                yield {"type": "message_create", "message": error.to_store_format()}
                 continue
-            yield from message.execute_tool_call(thread_model=self)
+            if self.assistant_id and self.assistant_id.autonomy == "suggest" and not tool.read_only_hint:
+                yield from self._fail_approved_call(
+                    message, _("Write tool calls are disabled in Suggest mode.")
+                )
+                continue
+            original_call = False
+            assistant_messages = self.env["mail.message"].search(
+                [
+                    ("model", "=", self._name),
+                    ("res_id", "=", self.id),
+                    ("llm_role", "=", "assistant"),
+                ],
+                order="id desc",
+            )
+            for assistant_message in assistant_messages:
+                original_call = next(
+                    (
+                        call
+                        for call in assistant_message.get_tool_calls()
+                        if call.get("id") == data.get("tool_call_id")
+                    ),
+                    False,
+                )
+                if original_call:
+                    break
+            if not original_call:
+                yield from self._fail_approved_call(
+                    message, _("The original tool call could not be found.")
+                )
+                continue
+            yield from message.execute_tool_call(
+                thread_model=self, tool_call=original_call
+            )
         if approved:
             last_message = self.get_latest_llm_message()
         return (yield from super().generate_messages(last_message))
+
+    def _fail_approved_call(self, message, reason):
+        data = message.get_tool_data()
+        data.update(status="error", error=reason)
+        message.write({"body_json": data})
+        yield {"type": "message_update", "message": message.to_store_format()}
 
     def _execute_tool_call(self, tool_call, assistant_message):
         name = tool_call.get("function", {}).get("name")

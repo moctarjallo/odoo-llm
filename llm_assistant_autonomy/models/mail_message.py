@@ -20,6 +20,14 @@ class MailMessage(models.Model):
             ).filtered(lambda message: message.get_tool_data().get("status") == "pending")
             return {"status": "already_decided", "pending": bool(pending), "message": self.to_store_format()}
         if decision == "approve":
+            assistant = thread.assistant_id
+            tool = thread.tool_ids.filtered(
+                lambda item: item.name == data.get("tool_name")
+            )[:1]
+            if assistant and assistant.autonomy == "suggest" and tool and not tool.read_only_hint:
+                raise UserError(_("Write tool calls are disabled in Suggest mode."))
+            if assistant and assistant.autonomy != "act" and not tool:
+                raise UserError(_("This tool is not available in this thread."))
             data.update(status="requested", decision="approved")
             self.write({"body_json": data})
         else:
