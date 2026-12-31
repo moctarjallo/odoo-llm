@@ -285,14 +285,15 @@ export const llmStoreService = {
       // Create new thread with default provider and model
       async createNewThread({ recordModel, recordId } = {}) {
         // Providers and models load when the web client starts; one set up since then is missing.
-        if (!this.getFirstAvailableProvider() || !this.getFirstAvailableModel()) {
+        if (!this.getDefaultChatModel()) {
           await Promise.all([this.loadLLMProviders(), this.loadLLMModels()]);
         }
-        const firstProvider = this.getFirstAvailableProvider();
-        const firstModel = this.getFirstAvailableModel();
+        const selection = this.getDefaultChatModel();
+        const provider = selection?.provider;
+        const model = selection?.model;
 
         // Check for null values and show notifications
-        if (!firstProvider) {
+        if (!provider) {
           notification.add(
             _t(
               "No AI providers are configured. Please contact your administrator to set up an AI provider."
@@ -302,7 +303,7 @@ export const llmStoreService = {
           return;
         }
 
-        if (!firstModel) {
+        if (!model) {
           notification.add(
             _t(
               "No AI models are available. Please contact your administrator to configure AI models."
@@ -317,8 +318,8 @@ export const llmStoreService = {
 
         const threadData = {
           name: threadName,
-          provider_id: firstProvider.id,
-          model_id: firstModel.id,
+          provider_id: provider.id,
+          model_id: model.id,
         };
 
         // Auto-link to record if context provided (e.g., from chatter)
@@ -333,16 +334,31 @@ export const llmStoreService = {
         await this.refreshThreadsAndSelect(threadId);
       },
 
-      // Get first available provider
-      getFirstAvailableProvider() {
+      // Choose a default chat model, or the first chat model for the first provider.
+      getDefaultChatModel() {
         const providers = Array.from(this.llmProviders.values());
-        return providers.length > 0 ? providers[0] : null;
-      },
-
-      // Get first available model
-      getFirstAvailableModel() {
-        const models = Array.from(this.llmModels.values());
-        return models.length > 0 ? models[0] : null;
+        const models = Array.from(this.llmModels.values()).filter((model) =>
+          ["chat", "multimodal"].includes(model.model_use)
+        );
+        const providerFor = (model) => {
+          const providerId = Array.isArray(model.provider_id)
+            ? model.provider_id[0]
+            : model.provider_id;
+          return providers.find((provider) => provider.id === providerId) || null;
+        };
+        const defaultModel = models.find((model) => model.default);
+        const defaultProvider = defaultModel && providerFor(defaultModel);
+        if (defaultProvider) {
+          return { provider: defaultProvider, model: defaultModel };
+        }
+        const provider = providers[0];
+        const model = provider && models.find((candidate) => {
+          const providerId = Array.isArray(candidate.provider_id)
+            ? candidate.provider_id[0]
+            : candidate.provider_id;
+          return provider.id === providerId;
+        });
+        return provider && model ? { provider, model } : { provider, model: null };
       },
 
       // Refresh threads and select specific thread
