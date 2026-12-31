@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <record id="llm_assistant_form_autonomy" model="ir.ui.view">
+        <field name="name">llm.assistant.form.autonomy</field>
+        <field name="model">llm.assistant</field>
+        <field name="inherit_id" ref="llm_assistant.view_llm_assistant_form" />
+        <field name="arch" type="xml">
+            <field name="tool_calls_max" position="after">
+                <field name="autonomy" />
+            </field>
+        </field>
+    </record>
+</odoo>
